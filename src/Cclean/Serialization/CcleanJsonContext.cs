@@ -1,5 +1,6 @@
 ﻿using System.Text.Json.Serialization;
 using Cclean.Config;
+using Cclean.Planning;
 
 namespace Cclean.Serialization;
 
@@ -9,6 +10,7 @@ namespace Cclean.Serialization;
     PropertyNameCaseInsensitive = true,
     UseStringEnumConverter = true)]
 [JsonSerializable(typeof(RawCcleanConfig))]
+[JsonSerializable(typeof(CleanupPlan))]
 public sealed partial class CcleanJsonContext : JsonSerializerContext
 {
 }
