@@ -1,0 +1,15 @@
+bin/
+obj/
+.vs/
+.test-sandboxes/
+.local-state/
+.cclean-state/
+TestResults/
+*.db
+*.db-wal
+*.db-shm
+*.user
+*.suo
+plan.json
+drift.md
+audit-*.json
