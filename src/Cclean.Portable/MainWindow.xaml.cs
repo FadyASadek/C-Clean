@@ -1,8 +1,20 @@
 using System.ComponentModel;
+using System.Globalization;
 using System.Windows;
+using System.Windows.Data;
+using Cclean.Drift;
 using Cclean.Portable.ViewModels;
 
 namespace Cclean.Portable;
+
+public sealed class ByteSizeConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture) =>
+        value is long bytes ? DriftAnalyzer.FormatBytes(bytes) : string.Empty;
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) =>
+        Binding.DoNothing;
+}
 
 public partial class MainWindow : Window
 {

@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.ComponentModel;
 using Cclean.Drift;
 using Cclean.Portable.Localization;
@@ -10,6 +11,7 @@ public sealed class CategoryCardViewModel : INotifyPropertyChanged
     private readonly LocalizationService _localization;
     private readonly Action _onSelectionChanged;
     private bool _isSelected;
+    private bool _syncingSubItems;
 
     public CategoryCardViewModel(
         PortableCategoryScanItem scanItem,
@@ -23,10 +25,30 @@ public sealed class CategoryCardViewModel : INotifyPropertyChanged
         _scanItem = scanItem;
         _localization = localization;
         _onSelectionChanged = onSelectionChanged;
-        _isSelected = scanItem.IsSelectable && scanItem.CheckedByDefault;
+
+        foreach (PortableDiscoveredSubItem subItem in scanItem.SubItems)
+        {
+            SubItems.Add(new DiscoveredSubItemViewModel(subItem, localization, OnSubItemSelectionChanged));
+        }
+
+        _isSelected = HasSubItems
+            ? scanItem.IsSelectable && SubItems.Any(subItem => subItem.IsSelected)
+            : scanItem.IsSelectable && scanItem.CheckedByDefault;
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
+
+    public ObservableCollection<DiscoveredSubItemViewModel> SubItems { get; } = [];
+
+    public bool HasSubItems => SubItems.Count > 0;
+
+    public string SubItemsExpandHintText => _localization[PortableTextKeys.SubItemsExpandHint];
+
+    public bool HasWarningNote => !string.IsNullOrWhiteSpace(_scanItem.WarningNoteKey);
+
+    public string WarningNoteText => HasWarningNote
+        ? _localization[_scanItem.WarningNoteKey!]
+        : string.Empty;
 
     public string Id => _scanItem.Id;
 
@@ -35,6 +57,12 @@ public sealed class CategoryCardViewModel : INotifyPropertyChanged
     public PortableCategoryBlockReason BlockReason => _scanItem.BlockReason;
 
     public long ReclaimableBytes => _scanItem.ReclaimableBytes;
+
+    public long SelectedReclaimableBytes => HasSubItems
+        ? SubItems.Where(subItem => subItem.IsSelected).Sum(subItem => Math.Max(0L, subItem.ReclaimableBytes))
+        : IsSelected
+            ? Math.Max(0L, ReclaimableBytes)
+            : 0L;
 
     public long ItemCount => _scanItem.ItemCount;
 
@@ -53,8 +81,22 @@ public sealed class CategoryCardViewModel : INotifyPropertyChanged
                 return;
             }
 
+            if (HasSubItems)
+            {
+                RunWithoutSubItemSync(effectiveSelection
+                    ? SelectAllAvailableSubItemsIfNoneSelected
+                    : DeselectAllSubItems);
+                effectiveSelection = effectiveSelection && SubItems.Any(subItem => subItem.IsSelected);
+                if (_isSelected == effectiveSelection)
+                {
+                    return;
+                }
+            }
+
             _isSelected = effectiveSelection;
             OnPropertyChanged(nameof(IsSelected));
+            OnPropertyChanged(nameof(SelectedReclaimableBytes));
+            OnPropertyChanged(nameof(SizeText));
             _onSelectionChanged();
         }
     }
@@ -63,7 +105,8 @@ public sealed class CategoryCardViewModel : INotifyPropertyChanged
 
     public string Description => _localization[_scanItem.DescriptionKey];
 
-    public string SizeText => DriftAnalyzer.FormatBytes(_scanItem.ReclaimableBytes);
+    public string SizeText => DriftAnalyzer.FormatBytes(
+        HasSubItems && IsSelected ? SelectedReclaimableBytes : _scanItem.ReclaimableBytes);
 
     public string StatusBadgeText => ResolveStatusBadgeText();
 
@@ -89,17 +132,88 @@ public sealed class CategoryCardViewModel : INotifyPropertyChanged
 
     public string BadgeVisualKind => ResolveBadgeVisualKind();
 
+    public IReadOnlyList<string> GetSelectedSubItemIds() =>
+        SubItems
+            .Where(subItem => subItem.IsSelected)
+            .Select(subItem => subItem.Id)
+            .ToList();
+
     public void RefreshLocalization()
     {
+        foreach (DiscoveredSubItemViewModel subItem in SubItems)
+        {
+            subItem.RefreshLocalization();
+        }
+
         OnPropertyChanged(nameof(Title));
         OnPropertyChanged(nameof(Description));
         OnPropertyChanged(nameof(StatusBadgeText));
         OnPropertyChanged(nameof(RecycleBinSubtitle));
+        OnPropertyChanged(nameof(SubItemsExpandHintText));
+        OnPropertyChanged(nameof(WarningNoteText));
     }
 
     private bool IsAlreadyClean =>
         !_scanItem.IsSelectable
-        || (_scanItem.ReclaimableBytes <= 0 && _scanItem.ItemCount <= 0);
+        || (_scanItem.Kind != PortableCategoryKind.DismComponentCleanup
+            && _scanItem.ReclaimableBytes <= 0
+            && _scanItem.ItemCount <= 0);
+
+    private void RunWithoutSubItemSync(Action updateSubItems)
+    {
+        _syncingSubItems = true;
+        try
+        {
+            updateSubItems();
+        }
+        finally
+        {
+            _syncingSubItems = false;
+        }
+    }
+
+    private void SelectAllAvailableSubItemsIfNoneSelected()
+    {
+        if (SubItems.Any(subItem => subItem.IsSelected))
+        {
+            return;
+        }
+
+        foreach (DiscoveredSubItemViewModel subItem in SubItems)
+        {
+            if (subItem.IsSelectable)
+            {
+                subItem.IsSelected = true;
+            }
+        }
+    }
+
+    private void DeselectAllSubItems()
+    {
+        foreach (DiscoveredSubItemViewModel subItem in SubItems)
+        {
+            subItem.IsSelected = false;
+        }
+    }
+
+    private void OnSubItemSelectionChanged()
+    {
+        if (_syncingSubItems)
+        {
+            return;
+        }
+
+        bool anySelected = IsSelectable && SubItems.Any(subItem => subItem.IsSelected);
+        if (_isSelected != anySelected)
+        {
+            _isSelected = anySelected;
+            OnPropertyChanged(nameof(IsSelected));
+        }
+
+        OnPropertyChanged(nameof(SelectedReclaimableBytes));
+        OnPropertyChanged(nameof(SizeText));
+        _onSelectionChanged();
+    }
 
     private string ResolveStatusBadgeText()
     {

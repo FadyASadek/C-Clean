@@ -17,6 +17,13 @@ public enum PortableWorkflowStep
     Summary
 }
 
+public enum PortableReviewTab
+{
+    SafeCleanup,
+    SpaceInsights,
+    DevRelocator
+}
+
 public interface IElevationLauncher
 {
     bool TryRestartElevated();
@@ -62,14 +69,24 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private readonly IPortableCleanupEngine _engine;
     private readonly PortableStorageManager _storageManager;
     private readonly IElevationLauncher _elevationLauncher;
+    private readonly IUserConfirmationPrompt _confirmationPrompt;
 
     private DriveSpaceSnapshot _driveSpace;
     private PortableWorkflowStep _currentStep = PortableWorkflowStep.ReadyToScan;
+    private PortableReviewTab _activeReviewTab = PortableReviewTab.SafeCleanup;
     private PortableScanResult? _lastScanResult;
     private PortableCleanResult? _lastCleanResult;
     private CancellationTokenSource? _activeOperationCts;
     private string? _activeProgressCategoryTitleKey;
     private string? _transientNoticeKey;
+    private object[] _transientNoticeArgs = [];
+    private bool _isTransientNoticeSuccess;
+    private InternalDriveCandidate? _selectedRelocationDrive;
+    private string? _relocationStatusKey;
+    private object[] _relocationStatusArgs = [];
+    private bool _isRelocationStatusSuccess;
+    private bool _isRelocatingDevCaches;
+    private bool _isDisablingHibernation;
     private double _progressPercent;
     private long _discoveredBytes;
     private long _bytesFreedSoFar;
@@ -80,7 +97,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
         IPortableCleanupEngine engine,
         PortableStorageManager storageManager,
         LocalizationService localization,
-        IElevationLauncher elevationLauncher)
+        IElevationLauncher elevationLauncher,
+        IUserConfirmationPrompt? confirmationPrompt = null)
     {
         ArgumentNullException.ThrowIfNull(engine);
         ArgumentNullException.ThrowIfNull(storageManager);
@@ -91,6 +109,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         _storageManager = storageManager;
         Loc = localization;
         _elevationLauncher = elevationLauncher;
+        _confirmationPrompt = confirmationPrompt ?? new WpfUserConfirmationPrompt();
 
         _driveSpace = _engine.GetCurrentDriveSpace();
         Loc.LanguageChanged += OnLanguageChanged;
@@ -102,6 +121,12 @@ public sealed class MainViewModel : INotifyPropertyChanged
         ScanCommand = new AsyncRelayCommand(RunScanAsync, () => !IsBusy);
         CancelCommand = new RelayCommand(CancelActiveOperation, () => IsBusy);
         CleanCommand = new AsyncRelayCommand(RunCleanAsync, () => CanCleanNow);
+        SelectSafeCleanupTabCommand = new RelayCommand(() => ActiveReviewTab = PortableReviewTab.SafeCleanup);
+        SelectSpaceInsightsTabCommand = new RelayCommand(() => ActiveReviewTab = PortableReviewTab.SpaceInsights);
+        SelectDevRelocatorTabCommand = new RelayCommand(
+            () => ActiveReviewTab = PortableReviewTab.DevRelocator,
+            () => HasDevRelocationOpportunity);
+        RelocateDevCachesCommand = new AsyncRelayCommand(RunRelocateDevCachesAsync, () => CanRelocateDevCaches);
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -111,6 +136,12 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public LocalizationService Loc { get; }
 
     public ObservableCollection<CategoryCardViewModel> Categories { get; } = [];
+
+    public ObservableCollection<SpaceInsightViewModel> SpaceInsights { get; } = [];
+
+    public ObservableCollection<HealthDiagnosticViewModel> HealthDiagnostics { get; } = [];
+
+    public ObservableCollection<InternalDriveCandidate> EligibleRelocationDrives { get; } = [];
 
     public RelayCommand ToggleLanguageCommand { get; }
 
@@ -125,6 +156,14 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public RelayCommand CancelCommand { get; }
 
     public AsyncRelayCommand CleanCommand { get; }
+
+    public RelayCommand SelectSafeCleanupTabCommand { get; }
+
+    public RelayCommand SelectSpaceInsightsTabCommand { get; }
+
+    public RelayCommand SelectDevRelocatorTabCommand { get; }
+
+    public AsyncRelayCommand RelocateDevCachesCommand { get; }
 
     public string DriveRoot => string.IsNullOrWhiteSpace(_driveSpace.DriveRoot)
         ? _engine.TargetDrive
@@ -173,7 +212,99 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     public bool IsSummary => _currentStep == PortableWorkflowStep.Summary;
 
-    public bool IsBusy => IsScanning || IsCleaning;
+    public bool IsRelocatingDevCaches => _isRelocatingDevCaches;
+
+    public bool IsDisablingHibernation => _isDisablingHibernation;
+
+    public bool IsBusy => IsScanning || IsCleaning || _isRelocatingDevCaches || _isDisablingHibernation;
+
+    public PortableReviewTab ActiveReviewTab
+    {
+        get => _activeReviewTab;
+        set
+        {
+            if (_activeReviewTab == value)
+            {
+                return;
+            }
+
+            _activeReviewTab = value;
+            OnPropertyChanged(nameof(ActiveReviewTab));
+            OnPropertyChanged(nameof(IsSafeCleanupTabActive));
+            OnPropertyChanged(nameof(IsSpaceInsightsTabActive));
+            OnPropertyChanged(nameof(IsDevRelocatorTabActive));
+        }
+    }
+
+    public bool IsSafeCleanupTabActive => _activeReviewTab == PortableReviewTab.SafeCleanup;
+
+    public bool IsSpaceInsightsTabActive => _activeReviewTab == PortableReviewTab.SpaceInsights;
+
+    public bool IsDevRelocatorTabActive => _activeReviewTab == PortableReviewTab.DevRelocator;
+
+    public bool HasHealthDiagnostics => HealthDiagnostics.Count > 0;
+
+    public bool HasSpaceInsights => SpaceInsights.Count > 0;
+
+    public int SpaceInsightsCount => SpaceInsights.Count;
+
+    public bool ShowSpaceInsightsEmptyState => !HasSpaceInsights;
+
+    public bool HasDevRelocationOpportunity =>
+        _lastScanResult?.DevRelocation?.IsAvailable == true && EligibleRelocationDrives.Count > 0;
+
+    public InternalDriveCandidate? SelectedRelocationDrive
+    {
+        get => _selectedRelocationDrive;
+        set
+        {
+            if (EqualityComparer<InternalDriveCandidate?>.Default.Equals(_selectedRelocationDrive, value))
+            {
+                return;
+            }
+
+            _selectedRelocationDrive = value;
+            OnPropertyChanged(nameof(SelectedRelocationDrive));
+            OnPropertyChanged(nameof(CanRelocateDevCaches));
+            RelocateDevCachesCommand.RaiseCanExecuteChanged();
+        }
+    }
+
+    public string DevRelocationCurrentSizeText =>
+        DriftAnalyzer.FormatBytes(Math.Max(0L, _lastScanResult?.DevRelocation?.CurrentSystemDriveCacheBytes ?? 0L));
+
+    public IReadOnlyList<string> DevRelocationDetectedRoots =>
+        _lastScanResult?.DevRelocation?.DetectedCacheRoots ?? [];
+
+    public bool HasDevRelocationBlockers =>
+        (_lastScanResult?.DevRelocation?.ActiveBlockingProcesses.Count ?? 0) > 0;
+
+    public string DevRelocationBlockedText
+    {
+        get
+        {
+            IReadOnlyList<string>? blockers = _lastScanResult?.DevRelocation?.ActiveBlockingProcesses;
+            if (blockers is null || blockers.Count == 0)
+            {
+                return string.Empty;
+            }
+
+            return Loc.Format(PortableTextKeys.RelocatorBlockedFormat, string.Join(", ", blockers));
+        }
+    }
+
+    public bool CanRelocateDevCaches =>
+        IsReview
+        && HasDevRelocationOpportunity
+        && _selectedRelocationDrive is not null
+        && !HasDevRelocationBlockers
+        && !IsBusy;
+
+    public string RelocationStatusMessage => FormatLocalizedMessage(_relocationStatusKey, _relocationStatusArgs);
+
+    public bool HasRelocationStatus => _relocationStatusKey is not null;
+
+    public bool IsRelocationStatusSuccess => _isRelocationStatusSuccess;
 
     public string Step1State => _currentStep is PortableWorkflowStep.ReadyToScan or PortableWorkflowStep.Scanning
         ? "Active"
@@ -205,13 +336,15 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     public string SelectedTotalText => DriftAnalyzer.FormatBytes(_selectedBytes);
 
-    public bool CanCleanNow => IsReview && _selectedCategoryCount > 0;
+    public bool CanCleanNow => IsReview && _selectedCategoryCount > 0 && !IsBusy;
 
     public bool ShowNothingSelectedHint => IsReview && _selectedCategoryCount == 0;
 
-    public string TransientNoticeText => _transientNoticeKey is null ? string.Empty : Loc[_transientNoticeKey];
+    public string TransientNoticeText => FormatLocalizedMessage(_transientNoticeKey, _transientNoticeArgs);
 
     public bool HasTransientNotice => _transientNoticeKey is not null;
+
+    public bool IsTransientNoticeSuccess => _isTransientNoticeSuccess;
 
     public string SummaryFreedHeadline => _lastCleanResult is null
         ? string.Empty
@@ -263,10 +396,22 @@ public sealed class MainViewModel : INotifyPropertyChanged
             category.RefreshLocalization();
         }
 
+        foreach (SpaceInsightViewModel insight in SpaceInsights)
+        {
+            insight.RefreshLocalization();
+        }
+
+        foreach (HealthDiagnosticViewModel diagnostic in HealthDiagnostics)
+        {
+            diagnostic.RefreshLocalization();
+        }
+
         OnPropertyChanged(nameof(ModeBadgeText));
         OnPropertyChanged(nameof(UsbStorageBadgeText));
         OnPropertyChanged(nameof(ProgressStatusText));
         OnPropertyChanged(nameof(TransientNoticeText));
+        OnPropertyChanged(nameof(DevRelocationBlockedText));
+        OnPropertyChanged(nameof(RelocationStatusMessage));
         NotifySummaryPropertiesChanged();
     }
 
@@ -308,7 +453,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
             return;
         }
 
-        SetTransientNotice(PortableTextKeys.ElevateCancelledStatus);
+        SetWarningTransientNotice(PortableTextKeys.ElevateCancelledStatus);
     }
 
     private async Task RunScanAsync()
@@ -342,18 +487,20 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private void PrepareOperationStep(PortableWorkflowStep targetStep)
     {
         ClearTransientNotice();
+        ClearRelocationStatus();
         ResetProgressState();
         SetWorkflowStep(targetStep);
     }
 
     private async Task RunCleanAsync()
     {
-        if (_lastScanResult is null || _selectedCategoryCount == 0)
+        if (_lastScanResult is null || _selectedCategoryCount == 0 || IsBusy)
         {
             return;
         }
 
         HashSet<string> selectedIds = CollectSelectedCategoryIds();
+        HashSet<string> selectedSubItemIds = CollectSelectedSubItemIds();
         PrepareOperationStep(PortableWorkflowStep.Cleaning);
 
         using CancellationTokenSource operationCts = BeginActiveOperation();
@@ -361,7 +508,13 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
         try
         {
-            PortableCleanResult cleanResult = await _engine.CleanAsync(_lastScanResult, selectedIds, progress, operationCts.Token);
+            PortableCleanResult cleanResult = await _engine.CleanAsync(
+                _lastScanResult,
+                selectedIds,
+                selectedSubItemIds,
+                progress,
+                operationCts.Token);
+
             ApplyCleanResult(cleanResult);
             SetWorkflowStep(PortableWorkflowStep.Summary);
         }
@@ -382,10 +535,131 @@ public sealed class MainViewModel : INotifyPropertyChanged
         }
     }
 
+    private async Task RunRelocateDevCachesAsync()
+    {
+        if (!CanRelocateDevCaches || _selectedRelocationDrive is null)
+        {
+            return;
+        }
+
+        string destinationDriveRoot = _selectedRelocationDrive.DriveRoot;
+        ClearRelocationStatus();
+        SetRelocatingDevCaches(true);
+
+        using CancellationTokenSource operationCts = BeginActiveOperation();
+        try
+        {
+            DevRelocationResult result = await _engine.RelocateDevCachesAsync(
+                destinationDriveRoot,
+                operationCts.Token);
+
+            ApplyDriveSpace(_engine.GetCurrentDriveSpace());
+            ApplyDevRelocationOutcome(result);
+        }
+        catch (OperationCanceledException)
+        {
+            ApplyDriveSpace(_engine.GetCurrentDriveSpace());
+        }
+        finally
+        {
+            SetRelocatingDevCaches(false);
+            EndActiveOperation(operationCts);
+        }
+    }
+
+    private void ApplyDevRelocationOutcome(DevRelocationResult result)
+    {
+        if (result.Succeeded)
+        {
+            SetRelocationSuccessStatus(
+                PortableTextKeys.RelocatorSuccessFormat,
+                result.TargetDevCacheRoot,
+                DriftAnalyzer.FormatBytes(Math.Max(0L, result.BytesClearedFromSystemDrive)));
+            return;
+        }
+
+        if (result.BlockingProcesses.Count > 0)
+        {
+            SetRelocationErrorStatus(
+                PortableTextKeys.RelocatorBlockedFormat,
+                string.Join(", ", result.BlockingProcesses));
+            return;
+        }
+
+        SetRelocationErrorStatus(PortableTextKeys.RelocatorFailedFormat, result.Details);
+    }
+
+    private async Task RunDisableHibernationAsync(SpaceInsightViewModel insight)
+    {
+        if (IsBusy || !insight.CanDisableHibernation)
+        {
+            return;
+        }
+
+        bool confirmed = _confirmationPrompt.Confirm(
+            Loc[PortableTextKeys.DisableHibernationButton],
+            Loc.Format(PortableTextKeys.DisableHibernationConfirm, insight.SizeText));
+        if (!confirmed)
+        {
+            return;
+        }
+
+        ClearTransientNotice();
+        SetDisablingHibernation(true);
+
+        using CancellationTokenSource operationCts = BeginActiveOperation();
+        try
+        {
+            HibernationDisableResult result = await _engine.DisableHibernationAsync(operationCts.Token);
+            ApplyDriveSpace(result.UpdatedDriveSpace);
+            ApplyHibernationDisableOutcome(insight, result);
+        }
+        catch (OperationCanceledException)
+        {
+            ApplyDriveSpace(_engine.GetCurrentDriveSpace());
+        }
+        finally
+        {
+            SetDisablingHibernation(false);
+            EndActiveOperation(operationCts);
+        }
+    }
+
+    private void ApplyHibernationDisableOutcome(SpaceInsightViewModel insight, HibernationDisableResult result)
+    {
+        if (!result.Succeeded)
+        {
+            SetWarningTransientNotice(PortableTextKeys.DisableHibernationFailed);
+            return;
+        }
+
+        SpaceInsights.Remove(insight);
+        NotifySpaceInsightsChanged();
+        SetSuccessTransientNotice(
+            PortableTextKeys.DisableHibernationSuccessFormat,
+            DriftAnalyzer.FormatBytes(Math.Max(0L, result.EstimatedBytesFreed)));
+    }
+
+    private void OpenFolder(string folderPath)
+    {
+        if (string.IsNullOrWhiteSpace(folderPath))
+        {
+            return;
+        }
+
+        _engine.TryOpenFolder(folderPath);
+    }
+
     private HashSet<string> CollectSelectedCategoryIds() =>
         Categories
             .Where(category => category.IsSelected)
             .Select(category => category.Id)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    private HashSet<string> CollectSelectedSubItemIds() =>
+        Categories
+            .Where(category => category.IsSelected && category.HasSubItems)
+            .SelectMany(category => category.GetSelectedSubItemIds())
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
     private void OnScanProgress(PortableScanProgress progress)
@@ -414,6 +688,10 @@ public sealed class MainViewModel : INotifyPropertyChanged
         _discoveredBytes = Math.Max(0L, scanResult.TotalReclaimableBytes);
         ApplyDriveSpace(scanResult.DriveSpace);
         RebuildCategoryCards(scanResult.Categories);
+        RebuildSpaceInsights(scanResult.SpaceInsights, scanResult.IsElevated);
+        RebuildHealthDiagnostics(scanResult.HealthDiagnostics);
+        RebuildDevRelocationState(scanResult.DevRelocation);
+        ActiveReviewTab = PortableReviewTab.SafeCleanup;
         OnPropertyChanged(nameof(DiscoveredTotalText));
     }
 
@@ -431,6 +709,49 @@ public sealed class MainViewModel : INotifyPropertyChanged
         }
 
         RecalculateSelectionSummary();
+    }
+
+    private void RebuildSpaceInsights(IReadOnlyList<SpaceInsightItem> insights, bool isElevated)
+    {
+        SpaceInsights.Clear();
+        SpaceInsightActions actions = new(
+            isElevated,
+            OpenFolder,
+            RunDisableHibernationAsync,
+            () => !IsBusy);
+
+        foreach (SpaceInsightItem insight in insights)
+        {
+            SpaceInsights.Add(new SpaceInsightViewModel(insight, Loc, actions));
+        }
+
+        NotifySpaceInsightsChanged();
+    }
+
+    private void RebuildHealthDiagnostics(IReadOnlyList<HealthDiagnosticItem> diagnostics)
+    {
+        HealthDiagnostics.Clear();
+        foreach (HealthDiagnosticItem diagnostic in diagnostics)
+        {
+            HealthDiagnostics.Add(new HealthDiagnosticViewModel(diagnostic, Loc, OpenFolder));
+        }
+
+        OnPropertyChanged(nameof(HasHealthDiagnostics));
+    }
+
+    private void RebuildDevRelocationState(DevRelocationOpportunity? opportunity)
+    {
+        EligibleRelocationDrives.Clear();
+        if (opportunity is { IsAvailable: true })
+        {
+            foreach (InternalDriveCandidate drive in opportunity.EligibleInternalDrives)
+            {
+                EligibleRelocationDrives.Add(drive);
+            }
+        }
+
+        SelectedRelocationDrive = EligibleRelocationDrives.FirstOrDefault();
+        NotifyDevRelocationPropertiesChanged();
     }
 
     private void ApplyCleanResult(PortableCleanResult cleanResult)
@@ -468,7 +789,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
                 continue;
             }
 
-            selectedBytes += Math.Max(0L, category.ReclaimableBytes);
+            selectedBytes += category.SelectedReclaimableBytes;
             selectedCount++;
         }
 
@@ -509,6 +830,39 @@ public sealed class MainViewModel : INotifyPropertyChanged
         OnPropertyChanged(nameof(ProgressStatusText));
         OnPropertyChanged(nameof(CanCleanNow));
         OnPropertyChanged(nameof(ShowNothingSelectedHint));
+        OnPropertyChanged(nameof(CanRelocateDevCaches));
+        RaiseWorkflowCommandStates();
+    }
+
+    private void SetRelocatingDevCaches(bool isRelocating)
+    {
+        if (_isRelocatingDevCaches == isRelocating)
+        {
+            return;
+        }
+
+        _isRelocatingDevCaches = isRelocating;
+        OnPropertyChanged(nameof(IsRelocatingDevCaches));
+        NotifyBusyStateChanged();
+    }
+
+    private void SetDisablingHibernation(bool isDisabling)
+    {
+        if (_isDisablingHibernation == isDisabling)
+        {
+            return;
+        }
+
+        _isDisablingHibernation = isDisabling;
+        OnPropertyChanged(nameof(IsDisablingHibernation));
+        NotifyBusyStateChanged();
+    }
+
+    private void NotifyBusyStateChanged()
+    {
+        OnPropertyChanged(nameof(IsBusy));
+        OnPropertyChanged(nameof(CanCleanNow));
+        OnPropertyChanged(nameof(CanRelocateDevCaches));
         RaiseWorkflowCommandStates();
     }
 
@@ -547,13 +901,29 @@ public sealed class MainViewModel : INotifyPropertyChanged
         ScanCommand.RaiseCanExecuteChanged();
         CancelCommand.RaiseCanExecuteChanged();
         CleanCommand.RaiseCanExecuteChanged();
+        SelectDevRelocatorTabCommand.RaiseCanExecuteChanged();
+        RelocateDevCachesCommand.RaiseCanExecuteChanged();
+
+        foreach (SpaceInsightViewModel insight in SpaceInsights)
+        {
+            insight.RaiseCommandStatesChanged();
+        }
     }
 
-    private void SetTransientNotice(string noticeKey)
+    private void SetWarningTransientNotice(string noticeKey, params object[] args)
     {
         _transientNoticeKey = noticeKey;
-        OnPropertyChanged(nameof(TransientNoticeText));
-        OnPropertyChanged(nameof(HasTransientNotice));
+        _transientNoticeArgs = args;
+        _isTransientNoticeSuccess = false;
+        NotifyTransientNoticeChanged();
+    }
+
+    private void SetSuccessTransientNotice(string noticeKey, params object[] args)
+    {
+        _transientNoticeKey = noticeKey;
+        _transientNoticeArgs = args;
+        _isTransientNoticeSuccess = true;
+        NotifyTransientNoticeChanged();
     }
 
     private void ClearTransientNotice()
@@ -564,8 +934,71 @@ public sealed class MainViewModel : INotifyPropertyChanged
         }
 
         _transientNoticeKey = null;
+        _transientNoticeArgs = [];
+        _isTransientNoticeSuccess = false;
+        NotifyTransientNoticeChanged();
+    }
+
+    private void NotifyTransientNoticeChanged()
+    {
         OnPropertyChanged(nameof(TransientNoticeText));
         OnPropertyChanged(nameof(HasTransientNotice));
+        OnPropertyChanged(nameof(IsTransientNoticeSuccess));
+    }
+
+    private void SetRelocationSuccessStatus(string statusKey, params object[] args)
+    {
+        _relocationStatusKey = statusKey;
+        _relocationStatusArgs = args;
+        _isRelocationStatusSuccess = true;
+        NotifyRelocationStatusChanged();
+    }
+
+    private void SetRelocationErrorStatus(string statusKey, params object[] args)
+    {
+        _relocationStatusKey = statusKey;
+        _relocationStatusArgs = args;
+        _isRelocationStatusSuccess = false;
+        NotifyRelocationStatusChanged();
+    }
+
+    private void ClearRelocationStatus()
+    {
+        if (_relocationStatusKey is null)
+        {
+            return;
+        }
+
+        _relocationStatusKey = null;
+        _relocationStatusArgs = [];
+        _isRelocationStatusSuccess = false;
+        NotifyRelocationStatusChanged();
+    }
+
+    private void NotifyRelocationStatusChanged()
+    {
+        OnPropertyChanged(nameof(RelocationStatusMessage));
+        OnPropertyChanged(nameof(HasRelocationStatus));
+        OnPropertyChanged(nameof(IsRelocationStatusSuccess));
+    }
+
+    private void NotifySpaceInsightsChanged()
+    {
+        OnPropertyChanged(nameof(HasSpaceInsights));
+        OnPropertyChanged(nameof(SpaceInsightsCount));
+        OnPropertyChanged(nameof(ShowSpaceInsightsEmptyState));
+    }
+
+    private void NotifyDevRelocationPropertiesChanged()
+    {
+        OnPropertyChanged(nameof(HasDevRelocationOpportunity));
+        OnPropertyChanged(nameof(DevRelocationCurrentSizeText));
+        OnPropertyChanged(nameof(DevRelocationDetectedRoots));
+        OnPropertyChanged(nameof(HasDevRelocationBlockers));
+        OnPropertyChanged(nameof(DevRelocationBlockedText));
+        OnPropertyChanged(nameof(CanRelocateDevCaches));
+        SelectDevRelocatorTabCommand.RaiseCanExecuteChanged();
+        RelocateDevCachesCommand.RaiseCanExecuteChanged();
     }
 
     private void NotifyProgressChanged()
@@ -589,6 +1022,18 @@ public sealed class MainViewModel : INotifyPropertyChanged
         OnPropertyChanged(nameof(SummaryAuditPath));
         OnPropertyChanged(nameof(HasAuditPath));
         OnPropertyChanged(nameof(SummaryAuditStatusText));
+    }
+
+    private string FormatLocalizedMessage(string? key, object[] args)
+    {
+        if (key is null)
+        {
+            return string.Empty;
+        }
+
+        return args.Length == 0
+            ? Loc[key]
+            : Loc.Format(key, args);
     }
 
     private string BuildProgressStatusText()

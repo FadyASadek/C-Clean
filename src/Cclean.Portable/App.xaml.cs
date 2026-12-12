@@ -20,16 +20,20 @@ public partial class App : Application
 
     private static MainViewModel CreateMainViewModel()
     {
+        WindowsFileSystemBoundary fileSystem = new();
         WindowsProcessInspector processInspector = new();
         WindowsSystemEnvironmentBoundary systemEnvironment = new(processInspector);
         PortableEngineBoundaries boundaries = new(
-            new WindowsFileSystemBoundary(),
+            fileSystem,
             processInspector,
             new WindowsRecycleBinBoundary(),
             systemEnvironment);
 
         PortableStorageManager storageManager = new();
-        PortableCleanupEngine engine = new(boundaries, storageManager);
+        PortableCleanupEngine engine = new(
+            boundaries,
+            storageManager,
+            v3Boundaries: PortableEngineV3Boundaries.CreateWindowsDefaults(fileSystem));
 
         string systemLanguageCode = systemEnvironment.GetCurrentUiLanguageCode();
         PortableSettings loadedSettings = storageManager.LoadSettings(systemLanguageCode);
@@ -38,6 +42,11 @@ public partial class App : Application
             systemLanguageCode);
 
         LocalizationService localization = new(initialLanguage);
-        return new MainViewModel(engine, storageManager, localization, new WindowsElevationLauncher());
+        return new MainViewModel(
+            engine,
+            storageManager,
+            localization,
+            new WindowsElevationLauncher(),
+            new WpfUserConfirmationPrompt());
     }
 }
