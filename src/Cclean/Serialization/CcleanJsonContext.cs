@@ -1,5 +1,6 @@
-﻿using System.Text.Json.Serialization;
+using System.Text.Json.Serialization;
 using Cclean.Config;
+using Cclean.Execution;
 using Cclean.Planning;
 
 namespace Cclean.Serialization;
@@ -11,6 +12,7 @@ namespace Cclean.Serialization;
     UseStringEnumConverter = true)]
 [JsonSerializable(typeof(RawCcleanConfig))]
 [JsonSerializable(typeof(CleanupPlan))]
+[JsonSerializable(typeof(ApplyAuditReport))]
 public sealed partial class CcleanJsonContext : JsonSerializerContext
 {
 }
