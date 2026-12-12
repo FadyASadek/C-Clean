@@ -1,1 +1,309 @@
 # C-Clean
+
+`cclean` is a Windows-focused `.NET 10` (`net10.0`) disk-hygiene and drift-detection CLI backed by SQLite (`Microsoft.Data.Sqlite` `10.0.16` in WAL mode) and source-generated `System.Text.Json` (reflection serialization disabled, trim analyzer enabled).
+
+It separates disk analysis from cleanup execution across four stages:
+
+1. **`scan`** captures folder-size snapshots into SQLite (native filesystem traversal or WizTree CSV import).
+2. **`drift`** diffs snapshots to highlight uncovered growth in bytes and file/directory counts, while suppressing pass-through parent noise.
+3. **`plan`** evaluates configured rules against live filesystem attributes and running processes to produce a reviewable JSON cleanup plan.
+4. **`apply`** executes a plan against trusted local configuration with pre-delete TOCTOU checks and writes a JSON audit report.
+
+## Prerequisites
+
+- **OS:** Windows (path canonicalization and raw attribute checks call `kernel32.dll` directly via `GetFileAttributesW`, `CreateFileW`, `GetFinalPathNameByHandleW`, and `GetLongPathNameW`).
+- **Build from source:** .NET 10 SDK (`net10.0`).
+
+## Commands and Flags
+
+```text
+cclean scan  [--wiztree-csv <path>] [--root <path>] [--depth <n>] [--db <path>] [--config <path>] [--machine <name>]
+cclean drift [--since <days|snapshot-id>] [--out <drift.md>] [--db <path>] [--config <path>] [--machine <name>]
+cclean plan  --tier safe|dev|wsl [--out <plan.json>] [--config <path>] [--machine <name>]
+cclean apply <plan.json> [--audit-out <path>] [--config <path>] [--machine <name>]
+cclean --help
+```
+
+Running `cclean` with no arguments, `cclean help`, or passing `--help` / `-h` prints usage and exits with code `0`.
+
+### Common Options
+
+| Flag | Commands | Description |
+|---|---|---|
+| `--config <path>` | `scan`, `drift`, `plan`, `apply` | Path to configuration JSON. Defaults to `.\cclean.config.json`, then `<AppContext.BaseDirectory>\cclean.config.json`. |
+| `--machine <name>` | `scan`, `drift`, `plan`, `apply` | Overrides `Environment.MachineName` when selecting a profile from `machines` (case-insensitive). |
+| `--db <path>` | `scan`, `drift` | Explicit SQLite snapshot database path. Overrides the default off-`C:\` path. |
+
+### `scan`
+
+Captures a folder-usage snapshot into SQLite (`snapshots` and `folder_entries` tables).
+
+| Flag | Description |
+|---|---|
+| `--wiztree-csv <path>` | Import a WizTree UTF-8 CSV export (`source = "wiztree-csv"`, requiring `File Name` and `Size` columns) instead of traversing the filesystem (`source = "filesystem"`). |
+| `--root <path>` | Override the scan root directory (defaults to config `targetDrive`). |
+| `--depth <n>` | Positive integer (`>= 1`) maximum folder depth to store (defaults to config `scanDepth`). Paths in `knownScanRoots` and their ancestors are always recorded regardless of depth. |
+
+Native traversal skips reparse points, cloud placeholders, and inaccessible directories without aborting the scan.
+
+### `drift`
+
+Compares the latest snapshot against a baseline snapshot and writes a Markdown report to stdout.
+
+| Flag | Description |
+|---|---|
+| `--since <selector>` | Baseline selector. Omitted: immediately preceding snapshot (or single-snapshot summary when only 1 snapshot exists). Accepts `<days>d`, `id:<n>`, `#<n>`, or a positive integer (matched as snapshot ID first, then day lookback). |
+| `--out <drift.md>` | Optional path to write the Markdown report (UTF-8 without BOM). |
+
+Drift reports suppress pass-through parent folders when a single descendant accounts for at least 90% of that parent's growth, and classify folders against configured `ageDeleteRules`, `toolCommandRules` (`coveredPaths`), and `reportOnlyRules`.
+
+### `plan`
+
+Generates a `CleanupPlan` (`schemaVersion: 1`) without deleting files or running commands.
+
+| Flag | Description |
+|---|---|
+| `--tier safe\|dev\|wsl` | **Required.** Selects the planning tier (case-insensitive). |
+| `--out <plan.json>` | Optional path to write the JSON plan (UTF-8 without BOM) for later execution by `apply`. |
+
+Tier behavior:
+
+- **`safe`**: Evaluates `ageDeleteRules` with `tier: "safe"` and collects `reportOnlyRules` plus any non-standard top-level directories on `targetDrive` (`ruleId: "unknown-root-dir"`). No tool commands or WSL steps.
+- **`dev`**: Evaluates both `safe` and `dev` `ageDeleteRules`, collects `reportOnlyItems`, and evaluates `toolCommandRules` against live running processes (marking each command `Ready` or `Blocked`).
+- **`wsl`**: Advisory-only. Emits empty `ageDeleteItems`, `toolCommandItems`, and `reportOnlyItems`, and populates `wslManualSteps` with `mode: "ManualGated"` steps (`wsl-preflight-review`, `docker-manual-audit`, `vhdx-manual-compaction`). Never schedules automated deletions or `wsl --shutdown`.
+
+### `apply`
+
+Executes a saved plan file and writes an `ApplyAuditReport` (`schemaVersion: 1`).
+
+| Argument / Flag | Description |
+|---|---|
+| `<plan.json>` | **Required** positional path to the plan JSON generated by `cclean plan`. |
+| `--audit-out <path>` | Optional audit JSON output path. Defaults to `<stateDirectory>\audit-<yyyyMMdd-HHmmss>.json`, where `<stateDirectory>` is the parent directory of the resolved default database path (or `<AppContext.BaseDirectory>\.cclean-state`). |
+
+`reportOnlyItems` and `wslManualSteps` are never executed or modified during `apply`; their counts are recorded as `reportOnlySkippedCount` and `wslManualStepsSkippedCount`.
+
+### Typical Workflow
+
+```powershell
+# 1. Capture baseline and subsequent snapshots
+cclean scan
+cclean scan --wiztree-csv .\exports\c-drive.csv
+
+# 2. Inspect growth since 7 days ago or a specific snapshot ID
+cclean drift --since 7d --out .\drift.md
+cclean drift --since id:1
+
+# 3. Generate and inspect a plan, then apply it
+cclean plan --tier safe --out .\safe-plan.json
+cclean apply .\safe-plan.json --audit-out .\safe-audit.json
+```
+
+## Exit Codes
+
+| Code | Constant | Meaning |
+|---|---|---|
+| `0` | `ExitSuccess` | Command succeeded, including non-fatal skips (`SkippedNotFound`, `SkippedLocked`, `SkippedModified`, `SkippedBlockedInPlan`, `SkippedBlockedByProcess`), non-zero tool command exits (recorded as `CommandFailed` in `toolCommandOutcomes` / `commandsFailedCount`), and help output. |
+| `1` | `ExitRuntimeError` | Runtime storage or I/O failure (`SqliteException`, `IOException`, `UnauthorizedAccessException`, `Win32Exception`). |
+| `2` | `ExitUsageError` | Invalid CLI usage, configuration, input schema, or missing required input/snapshot (`ArgumentException`, `InvalidDataException`, `JsonException`, `FileNotFoundException`, `DirectoryNotFoundException`, `InvalidOperationException`). |
+| `3` | `ExitGuardrailRejection` | One or more planned items were hard-rejected during `apply` (`hasHardRejections: true` — `RejectedByGuardrail` or `RejectedTamperedCommand`). |
+
+## Safety and TOCTOU Architecture
+
+Every deletion candidate and tool command passes through layered defenses in `PathGuard`, `HardProtectedPaths`, `FileAttributeFlags`, `WindowsFileSystemBoundary`, and `PlanExecutor`:
+
+- **Strict path syntax and root containment:** `PathGuard.ValidatePath` rejects empty or null-containing paths, UNC/device prefixes (`\\`, `//`), paths without an explicit local drive root, NTFS alternate data streams (`:` after index 1), and `.` / `..` segments. Targets must reside on `targetDrive` and be strict descendants of a configured allowlisted delete root (`SafetyPolicy.IsStrictlyInsideAllowedRoot`).
+- **Reparse-point ancestor walks and `GetFinalPathNameByHandleW` canonical check:** Raw Win32 attributes (`GetFileAttributesW`) are inspected on the target and every ancestor directory below the drive root for `0x00000400` (`FILE_ATTRIBUTE_REPARSE_POINT`). `WindowsFileSystemBoundary.TryResolveFinalPath` then opens a zero-access metadata handle (`CreateFileW` with `dwDesiredAccess: 0`, `FILE_FLAG_BACKUP_SEMANTICS`, intentionally omitting `FILE_FLAG_OPEN_REPARSE_POINT`) and calls `GetFinalPathNameByHandleW` (`VOLUME_NAME_DOS`). If the resolved canonical path diverges from the normalized long path (`GetLongPathNameW`) or fails static policy checks, it is hard-rejected (`RejectedReparsePoint` / `RejectedProtectedPath`).
+- **OneDrive / cloud placeholder recall prevention:** Before opening any handle, querying file metadata, or reading file contents, raw attributes are checked against `OfflineMask` (`0x00001000`) | `RecallOnOpenMask` (`0x00040000`) | `RecallOnDataAccessMask` (`0x00400000`). Matching entries are skipped during scanning and rejected (`RejectedCloudPlaceholder`) during planning and apply so the Cloud Files filter driver (`cldflt`) cannot trigger silent network hydration.
+- **Immutable hard-protected denylist:** `HardProtectedPaths` unconditionally blocks deletion of:
+  - Drive roots (`C:\`, etc.) and any depth-1 directory on `targetDrive` outside an allowlisted root.
+  - `\Program Files` and `\Program Files (x86)`.
+  - `\Windows\WinSxS`, `\Windows\Installer`, `\Windows\System32`, `\Windows\SysWOW64`, `\Windows\Boot`, and `\Windows\servicing`.
+  - Any path containing segment `Claude-Data` or consecutive segments `.gemini\antigravity-cli`.
+  - Any user OneDrive path matching `\Users\<user>\OneDrive*`.
+  - On `C:\`, any subtree under a non-standard top-level directory (outside `$Recycle.Bin`, `Config.Msi`, `Documents and Settings`, `OneDriveTemp`, `PerfLogs`, `Program Files`, `Program Files (x86)`, `ProgramData`, `Recovery`, `System Volume Information`, `Users`, `Windows`) unless strictly inside an allowlisted delete root.
+- **Pre-delete snapshot verification and bottom-up directory removal:**
+  - Files must match planned entry kind, byte size, and `LastWriteTimeUtc` (within 1 ms tolerance); changed files are skipped (`SkippedModified`). Raw attributes are re-checked immediately before `File.Delete`. Locked files are recorded as `SkippedLocked`.
+  - Directories undergo full tree inspection (`InspectDirectoryTree`) rejecting nested reparse points, cloud placeholders, or inaccessible subdirectories, and verifying total bytes, file count, directory write time, and `MaxDescendantWriteTimeUtc` against the plan. Deletion proceeds bottom-up using single-file deletes and non-recursive `Directory.Delete(..., recursive: false)`, re-checking raw attributes before each removal.
+- **Trusted-config-only policy in `apply`:** `plan.json` is treated as untrusted input. `PlanExecutor` builds `SafetyPolicy` exclusively from the local configuration file (`SafetyPolicy.FromConfig(trustedConfig)`). Tool commands must match a trusted `toolCommandRules` entry by `ruleId` (case-insensitive) and exact ordinal equality on both `executable` and `arguments`; mismatches are hard-rejected (`RejectedTamperedCommand`, exit code `3`). Live `blockedByProcesses` are re-checked immediately before launching any command (5-minute execution timeout, `UseShellExecute = false`).
+- **Manual-gated `wsl` tier:** `cclean plan --tier wsl` inspects `%USERPROFILE%\.wslconfig`, checks active WSL/Docker processes (`wsl`, `wslhost`, `wslservice`, `vmmem`, `vmmemWSL`, `Docker Desktop`, `com.docker.backend`, `com.docker.build`), and measures known Docker/WSL `.vhdx` files under `%LOCALAPPDATA%`. When `networkingMode=mirrored` is detected in `.wslconfig`, it emits an explicit warning that `wsl --shutdown` resets mirrored host-loopback bindings, VPN routes, and active containers until WSL and Docker Desktop are restarted cleanly (and also warns on `dnsTunneling=true` or active WSL/Docker processes).
+
+## Multi-Machine Configuration
+
+Configuration is loaded from `--config <path>`, `.\cclean.config.json`, or `<AppContext.BaseDirectory>\cclean.config.json` (in that order). All keys use camelCase JSON matching `RawCcleanConfig`.
+
+### Top-Level Schema
+
+| Key | Type | Description |
+|---|---|---|
+| `schemaVersion` | `int` | Must be `1`. |
+| `targetDrive` | `string` | Local drive root to scan and constrain deletions to (e.g. `"C:\\"`). |
+| `scanDepth` | `int` | Default maximum snapshot folder depth (`>= 1`). |
+| `machines` | `object` | Map of machine name (matched case-insensitively against `Environment.MachineName` or `--machine`) to `{ "profileName": string, "devCacheRoot": string }`. |
+| `defaultMachine` | `object` | Fallback `{ "profileName": string, "devCacheRoot": string }` used when the current machine is not listed in `machines`. |
+| `knownScanRoots` | `string[]` | Directories always recorded in snapshots regardless of `scanDepth`. |
+| `activeDevProcesses` | `string[]` | Deduplicated list of dev process names (without `.exe`) loaded into configuration. Per-command blocking is controlled by each rule's `blockedByProcesses`. |
+| `ageDeleteRules` | `object[]` | File/directory age-based cleanup rules (`id`, `tier`: `"safe"`\|`"dev"`, `root`, `targetKind`: `"File"`\|`"Directory"`, optional `nameRegex`, `requiredChildFile`, `emptyOnly`, `globPattern`, `globPatterns`, `minAgeHours`). |
+| `toolCommandRules` | `object[]` | Allowlisted CLI maintenance commands (`id`, `tier`: `"safe"`\|`"dev"`, `executable`, `arguments`, `blockedByProcesses`, `coveredPaths`). Evaluated in `dev` tier plans and executed during `apply` when `Ready` and unblocked. |
+| `reportOnlyRules` | `object[]` | Advisory-only paths (`id`, `path`, `reason`) reported in `drift` and `plan`, never deleted by `apply`. |
+
+### Environment Variable Tokens
+
+`ConfigLoader` expands the following case-insensitive tokens in configured paths so rules require zero hardcoded usernames:
+
+- `%USERPROFILE%`
+- `%LOCALAPPDATA%`
+- `%APPDATA%`
+- `%TEMP%`
+- `%WINDIR%`
+- `%DEVCACHE%` (expanded from the resolved machine profile's `devCacheRoot`)
+
+### Default State Database Off `C:\`
+
+When the matched machine profile's `devCacheRoot` starts with an existing non-`C:\` drive root (for example `D:\DevCache` or `E:\DevCache`), `cclean` stores its default SQLite database at `<devCacheRoot>\cclean\cclean.db` and default apply audit logs in `<devCacheRoot>\cclean\audit-<yyyyMMdd-HHmmss>.json`, keeping state off `C:\`. If `devCacheRoot` is on `C:\` or the drive does not exist, state falls back to `<AppContext.BaseDirectory>\.cclean-state\cclean.db`.
+
+### Portable Example `cclean.config.json`
+
+```json
+{
+  "schemaVersion": 1,
+  "targetDrive": "C:\\",
+  "scanDepth": 4,
+  "machines": {
+    "WORKSTATION": {
+      "profileName": "Workstation",
+      "devCacheRoot": "E:\\DevCache"
+    },
+    "LAPTOP": {
+      "profileName": "Laptop",
+      "devCacheRoot": "D:\\DevCache"
+    }
+  },
+  "defaultMachine": {
+    "profileName": "Default",
+    "devCacheRoot": "D:\\DevCache"
+  },
+  "knownScanRoots": [
+    "%LOCALAPPDATA%\\Temp",
+    "%LOCALAPPDATA%\\CrashDumps",
+    "%LOCALAPPDATA%\\Docker",
+    "%LOCALAPPDATA%\\npm-cache",
+    "%USERPROFILE%\\.nuget"
+  ],
+  "activeDevProcesses": [
+    "devenv",
+    "Code",
+    "rider64",
+    "dotnet",
+    "node"
+  ],
+  "ageDeleteRules": [
+    {
+      "id": "stale-temp-files",
+      "tier": "safe",
+      "root": "%LOCALAPPDATA%\\Temp",
+      "targetKind": "File",
+      "globPatterns": ["*.tmp", "*.dmp", "*.log"],
+      "minAgeHours": 48
+    }
+  ],
+  "toolCommandRules": [
+    {
+      "id": "nuget-http-cache",
+      "tier": "dev",
+      "executable": "dotnet",
+      "arguments": "nuget locals http-cache --clear",
+      "blockedByProcesses": ["devenv", "rider64", "dotnet"],
+      "coveredPaths": ["%LOCALAPPDATA%\\NuGet\\v3-cache", "%USERPROFILE%\\.nuget"]
+    }
+  ],
+  "reportOnlyRules": [
+    {
+      "id": "windows-winsxs",
+      "path": "%WINDIR%\\WinSxS",
+      "reason": "Windows component store; managed exclusively by Windows servicing."
+    }
+  ]
+}
+```
+
+## Build, Test, and Publish
+
+Run from the repository root:
+
+```powershell
+# Build solution (TreatWarningsAsErrors enabled)
+dotnet build
+
+# Run xUnit test suite
+dotnet test
+
+# Publish self-contained win-x64 single-file executable
+dotnet publish src\Cclean\Cclean.csproj -c Release -r win-x64 --self-contained -p:PublishSingleFile=true
+```
+
+Publishing outputs `cclean.exe` alongside `cclean.config.json` (`CopyToOutputDirectory="PreserveNewest"`) under `src\Cclean\bin\Release\net10.0\win-x64\publish\`.
+
+## Guardrail Rejection Example (Exit Code 3)
+
+If a `plan.json` contains a protected path, a reparse-point escape, a cloud placeholder, or a tool command whose executable/arguments do not exactly match trusted local configuration, `cclean apply` refuses the offending entries, writes the audit report, and exits with code `3`.
+
+```powershell
+cclean apply D:\DevCache\cclean\dev-plan.json --audit-out D:\DevCache\cclean\audit-20260115-103000.json
+echo $LASTEXITCODE
+```
+
+Console output:
+
+```text
+cclean apply complete (dev) — Machine: WORKSTATION
+  Deleted: 0 (0 B) | Locked: 0 | Skipped: 0 | Rejected: 2
+  Commands: 0 executed, 0 failed | Report-only untouched: 4 | WSL manual untouched: 0
+  Audit written: D:\DevCache\cclean\audit-20260115-103000.json
+3
+```
+
+Audit JSON (`D:\DevCache\cclean\audit-20260115-103000.json`):
+
+```json
+{
+  "schemaVersion": 1,
+  "appliedAtUtc": "2026-01-15T10:30:00Z",
+  "planPath": "D:\\DevCache\\cclean\\dev-plan.json",
+  "machineName": "WORKSTATION",
+  "tier": "Dev",
+  "hasHardRejections": true,
+  "deletedCount": 0,
+  "bytesFreed": 0,
+  "lockedEntriesCount": 0,
+  "skippedCount": 0,
+  "rejectedCount": 2,
+  "commandsExecutedCount": 0,
+  "commandsFailedCount": 0,
+  "reportOnlySkippedCount": 4,
+  "wslManualStepsSkippedCount": 0,
+  "ageDeleteOutcomes": [
+    {
+      "ruleId": "stale-temp-files",
+      "path": "C:\\Windows\\WinSxS\\example.tmp",
+      "entryKind": "File",
+      "status": "RejectedByGuardrail",
+      "bytesFreed": 0,
+      "lockedEntriesCount": 0,
+      "details": "[RejectedProtectedPath] Path is protected by immutable denylist: C:\\Windows\\WinSxS\\example.tmp"
+    }
+  ],
+  "toolCommandOutcomes": [
+    {
+      "ruleId": "nuget-http-cache",
+      "executable": "dotnet",
+      "arguments": "nuget locals all --clear",
+      "status": "RejectedTamperedCommand",
+      "exitCode": null,
+      "details": "Tool command does not exactly match trusted configuration allowlist."
+    }
+  ]
+}
+```
+
+When exit code `3` occurs, inspect `ageDeleteOutcomes` and `toolCommandOutcomes` in the audit JSON for the rejection reason, verify the integrity of the plan and target paths, and regenerate a fresh plan with `cclean plan` before re-running `apply`.
