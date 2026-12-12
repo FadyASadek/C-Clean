@@ -136,7 +136,8 @@ public static class HardProtectedPaths
         IsProtectedWindowsOrProgramFilesPath(segments)
         || ContainsProtectedApplicationSegment(segments)
         || ContainsProtectedUserProfileSubtree(segments)
-        || ContainsProtectedBrowserOrDiscordPath(segments);
+        || ContainsProtectedBrowserOrDiscordPath(segments)
+        || ContainsProtectedCapCutProjectPath(segments);
 
     private static bool IsProtectedWindowsOrProgramFilesPath(string[] segments)
     {
@@ -155,7 +156,8 @@ public static class HardProtectedPaths
         for (int index = 0; index < segments.Length; index++)
         {
             if (IsProtectedApplicationSegment(segments[index])
-                || IsAntigravityCliPair(segments, index))
+                || IsAntigravityCliPair(segments, index)
+                || IsMobileSyncBackupPair(segments, index))
             {
                 return true;
             }
@@ -172,6 +174,32 @@ public static class HardProtectedPaths
         index + 1 < segments.Length
         && string.Equals(segments[index], ".gemini", StringComparison.OrdinalIgnoreCase)
         && string.Equals(segments[index + 1], "antigravity-cli", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsMobileSyncBackupPair(string[] segments, int index) =>
+        index + 1 < segments.Length
+        && string.Equals(segments[index], "MobileSync", StringComparison.OrdinalIgnoreCase)
+        && string.Equals(segments[index + 1], "Backup", StringComparison.OrdinalIgnoreCase);
+
+    private static bool ContainsProtectedCapCutProjectPath(string[] segments)
+    {
+        bool insideCapCut = false;
+        foreach (string segment in segments)
+        {
+            if (string.Equals(segment, "com.lveditor.draft", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            if (insideCapCut && string.Equals(segment, "Projects", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            insideCapCut = insideCapCut || string.Equals(segment, "CapCut", StringComparison.OrdinalIgnoreCase);
+        }
+
+        return false;
+    }
 
     private static bool ContainsProtectedUserProfileSubtree(string[] segments)
     {

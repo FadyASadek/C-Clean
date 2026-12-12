@@ -16,6 +16,13 @@ public static class PortableCategoryIds
     public const string WindowsUpdateCache = "windows-update-cache";
     public const string RecycleBin = "recycle-bin";
     public const string DevCaches = "dev-caches";
+    public const string TempClusterLeaks = "temp-cluster-leaks";
+    public const string SmartDiscoveredAppCaches = "smart-discovered-app-caches";
+    public const string GpuDriverCaches = "gpu-driver-caches";
+    public const string CreatorWorkCaches = "creator-work-caches";
+    public const string WindowsOld = "windows-old";
+    public const string DismWinSxS = "dism-winsxs";
+    public const string EmptyRootOrphans = "empty-root-orphans";
 }
 
 public sealed class PortableCatalogBuilder(
@@ -36,6 +43,19 @@ public sealed class PortableCatalogBuilder(
 
     private static readonly string[] CrashDumpGlobs = ["*.dmp", "*.hdmp", "*.mdmp"];
     private static readonly string[] ExplorerThumbnailGlobs = ["thumbcache_*.db", "iconcache_*.db"];
+    private static readonly string[] AppleIpswGlobs = ["*.ipsw"];
+    private static readonly string[] JetBrainsCacheLeafNames = ["caches", "log", "tmp"];
+    private static readonly string[] JetBrainsProcessNames =
+    [
+        "rider64",
+        "idea64",
+        "pycharm64",
+        "webstorm64",
+        "clion64",
+        "goland64",
+        "datagrip64",
+        "phpstorm64"
+    ];
 
     private static readonly CacheLeafSpec[] ChromiumCacheLeaves =
     [
@@ -118,10 +138,65 @@ public sealed class PortableCatalogBuilder(
             BuildChromiumCategory(ChromiumBrowsers[2], environment),
             BuildFirefoxCategory(environment),
             BuildAppCachesCategory(environment),
+            BuildGpuDriverCachesCategory(environment),
+            BuildCreatorWorkCachesCategory(environment),
             BuildWindowsUpdateCategory(environment),
             BuildRecycleBinCategory(),
-            BuildDevCachesCategory(environment)
+            BuildDevCachesCategory(environment),
+            BuildWindowsOldCategory(environment),
+            BuildDismWinSxSCategory(environment),
+            BuildEmptyRootOrphansCategory(environment)
         ];
+    }
+
+    internal static string? TryResolveSystemVolumeRoot(
+        IFileSystemBoundary fileSystem,
+        ISystemEnvironmentBoundary systemEnvironment,
+        string targetDrive)
+    {
+        ArgumentNullException.ThrowIfNull(fileSystem);
+        ArgumentNullException.ThrowIfNull(systemEnvironment);
+
+        string normalizedTargetDrive = PathNormalization.NormalizeDriveRoot(targetDrive);
+        string? winDir = ReadTrimmedEnvironmentVariable(systemEnvironment, "WINDIR")
+            ?? ReadTrimmedEnvironmentVariable(systemEnvironment, "SystemRoot");
+
+        if (winDir is not null)
+        {
+            return TryResolveParentVolumeRootFromWinDir(fileSystem, winDir, normalizedTargetDrive);
+        }
+
+        bool hasProfileOnTargetDrive = IsPathOnTargetDrive(
+                fileSystem,
+                ReadTrimmedEnvironmentVariable(systemEnvironment, "USERPROFILE"),
+                normalizedTargetDrive)
+            || IsPathOnTargetDrive(
+                fileSystem,
+                ReadTrimmedEnvironmentVariable(systemEnvironment, "LOCALAPPDATA"),
+                normalizedTargetDrive);
+
+        return hasProfileOnTargetDrive ? normalizedTargetDrive : null;
+    }
+
+    internal static HashSet<string> CollectAllBuiltInRuleRoots(
+        IReadOnlyList<PortableCategoryDefinition> definitions)
+    {
+        HashSet<string> roots = new(StringComparer.OrdinalIgnoreCase);
+        foreach (PortableCategoryDefinition definition in definitions)
+        {
+            foreach (PortableCategoryRuleGroup group in definition.RuleGroups)
+            {
+                foreach (ResolvedAgeDeleteRule rule in group.Rules)
+                {
+                    if (!string.IsNullOrWhiteSpace(rule.ResolvedRoot))
+                    {
+                        roots.Add(rule.ResolvedRoot);
+                    }
+                }
+            }
+        }
+
+        return roots;
     }
 
     private CatalogEnvironment ResolveEnvironment(string targetDrive, bool isElevated)
@@ -129,6 +204,7 @@ public sealed class PortableCatalogBuilder(
         string? userProfile = ReadTrimmedEnvironmentVariable("USERPROFILE");
         string? localAppData = ReadTrimmedEnvironmentVariable("LOCALAPPDATA")
             ?? CombineIfBasePresent(userProfile, "AppData", "Local");
+        string? localLow = CombineIfBasePresent(userProfile, "AppData", "LocalLow");
         string? appData = ReadTrimmedEnvironmentVariable("APPDATA")
             ?? CombineIfBasePresent(userProfile, "AppData", "Roaming");
         string? temp = ReadTrimmedEnvironmentVariable("TEMP")
@@ -140,6 +216,7 @@ public sealed class PortableCatalogBuilder(
         string programData = ReadTrimmedEnvironmentVariable("ProgramData")
             ?? ReadTrimmedEnvironmentVariable("ALLUSERSPROFILE")
             ?? Path.Combine(targetDrive, "ProgramData");
+        string? systemVolumeRoot = TryResolveSystemVolumeRoot(_fileSystem, _systemEnvironment, targetDrive);
 
         return new CatalogEnvironment
         {
@@ -147,9 +224,11 @@ public sealed class PortableCatalogBuilder(
             IsElevated = isElevated,
             Temp = temp,
             LocalAppData = localAppData,
+            LocalLow = localLow,
             AppData = appData,
             WinDir = winDir,
-            ProgramData = programData
+            ProgramData = programData,
+            SystemVolumeRoot = systemVolumeRoot
         };
     }
 
@@ -564,28 +643,28 @@ public sealed class PortableCatalogBuilder(
 
     private PortableCategoryDefinition BuildDevCachesCategory(CatalogEnvironment environment)
     {
-        PortableCategoryRuleGroup[] candidates =
-        [
-            BuildExistingDevCacheGroup(
-                "nuget-http-cache",
-                ["dotnet", "devenv", "rider64"],
-                [CombineIfBasePresent(environment.LocalAppData, "NuGet", "v3-cache")],
-                environment.TargetDrive),
-            BuildExistingDevCacheGroup(
-                "npm-cache",
-                ["node", "Code"],
-                [
-                    CombineIfBasePresent(environment.LocalAppData, "npm-cache"),
-                    CombineIfBasePresent(environment.AppData, "npm-cache")
-                ],
-                environment.TargetDrive),
-            BuildExistingDevCacheGroup(
-                "pip-cache",
-                ["python", "pythonw", "pip"],
-                [CombineIfBasePresent(environment.LocalAppData, "pip", "cache")],
-                environment.TargetDrive)
-        ];
-        List<PortableCategoryRuleGroup> detectedGroups = candidates.Where(group => group.Rules.Count > 0).ToList();
+        List<PortableCategoryRuleGroup> detectedGroups = BuildPopulatedRuleGroups(
+            [
+                new DirectoryRuleGroupSpec(
+                    "nuget-http-cache",
+                    "dev-nuget-http-cache",
+                    ["dotnet", "devenv", "rider64"],
+                    [CombineIfBasePresent(environment.LocalAppData, "NuGet", "v3-cache")]),
+                new DirectoryRuleGroupSpec(
+                    "npm-cache",
+                    "dev-npm-cache",
+                    ["node", "Code"],
+                    [
+                        CombineIfBasePresent(environment.LocalAppData, "npm-cache"),
+                        CombineIfBasePresent(environment.AppData, "npm-cache")
+                    ]),
+                new DirectoryRuleGroupSpec(
+                    "pip-cache",
+                    "dev-pip-cache",
+                    ["python", "pythonw", "pip"],
+                    [CombineIfBasePresent(environment.LocalAppData, "pip", "cache")])
+            ],
+            environment.TargetDrive);
 
         return new PortableCategoryDefinition
         {
@@ -603,29 +682,344 @@ public sealed class PortableCatalogBuilder(
         };
     }
 
-    private PortableCategoryRuleGroup BuildExistingDevCacheGroup(
-        string groupId,
-        IReadOnlyList<string> requiredClosedProcesses,
-        IReadOnlyList<string?> candidatePaths,
+    private PortableCategoryDefinition BuildGpuDriverCachesCategory(CatalogEnvironment environment)
+    {
+        List<PortableCategoryRuleGroup> populatedGroups = BuildPopulatedRuleGroups(
+            BuildGpuDriverGroupSpecs(environment),
+            environment.TargetDrive);
+
+        return new PortableCategoryDefinition
+        {
+            Id = PortableCategoryIds.GpuDriverCaches,
+            Kind = PortableCategoryKind.FileRules,
+            TitleKey = PortableTextKeys.CatGpuDriverCachesTitle,
+            DescriptionKey = PortableTextKeys.CatGpuDriverCachesDesc,
+            CheckedByDefault = true,
+            RequiresElevation = false,
+            RequiresWindowsUpdateIdle = false,
+            HideWhenAbsent = true,
+            BlockingProcessNames = [],
+            RuleGroups = populatedGroups,
+            DetectedOnMachine = populatedGroups.Count > 0
+        };
+    }
+
+    private static DirectoryRuleGroupSpec[] BuildGpuDriverGroupSpecs(CatalogEnvironment environment) =>
+    [
+        new(
+            "gpu-nvidia-installers",
+            "gpu-nvidia-installers",
+            ["setup", "NVIDIA_Installer"],
+            [
+                CombineIfBasePresent(environment.SystemVolumeRoot, "NVIDIA"),
+                CombineIfBasePresent(environment.ProgramData, "NVIDIA Corporation", "Downloader")
+            ]),
+        new(
+            "gpu-amd-installers",
+            "gpu-amd-installers",
+            ["Setup", "RadeonSoftwareInstaller"],
+            [CombineIfBasePresent(environment.SystemVolumeRoot, "AMD")]),
+        new(
+            "gpu-nvidia-shaders",
+            "gpu-nvidia-shaders",
+            [],
+            [
+                CombineIfBasePresent(environment.LocalAppData, "NVIDIA", "DXCache"),
+                CombineIfBasePresent(environment.LocalAppData, "NVIDIA", "GLCache"),
+                CombineIfBasePresent(environment.LocalLow, "NVIDIA", "PerDriverVersion", "DXCache"),
+                CombineIfBasePresent(environment.LocalLow, "NVIDIA", "DXCache"),
+                CombineIfBasePresent(environment.LocalLow, "NVIDIA", "GLCache"),
+                CombineIfBasePresent(environment.ProgramData, "NVIDIA Corporation", "NV_Cache")
+            ]),
+        new(
+            "gpu-amd-shaders",
+            "gpu-amd-shaders",
+            [],
+            [
+                CombineIfBasePresent(environment.LocalAppData, "AMD", "DxCache"),
+                CombineIfBasePresent(environment.LocalAppData, "AMD", "GLCache"),
+                CombineIfBasePresent(environment.LocalAppData, "AMD", "VkCache")
+            ]),
+        new(
+            "gpu-intel-shaders",
+            "gpu-intel-shaders",
+            [],
+            [CombineIfBasePresent(environment.LocalLow, "Intel", "ShaderCache")]),
+        new(
+            "gpu-directx-shaders",
+            "gpu-directx-shaders",
+            [],
+            [CombineIfBasePresent(environment.LocalAppData, "D3DSCache")])
+    ];
+
+    private PortableCategoryDefinition BuildCreatorWorkCachesCategory(CatalogEnvironment environment)
+    {
+        List<PortableCategoryRuleGroup> populatedGroups = CollectCreatorWorkRuleGroups(environment);
+
+        return new PortableCategoryDefinition
+        {
+            Id = PortableCategoryIds.CreatorWorkCaches,
+            Kind = PortableCategoryKind.FileRules,
+            TitleKey = PortableTextKeys.CatCreatorWorkCachesTitle,
+            DescriptionKey = PortableTextKeys.CatCreatorWorkCachesDesc,
+            CheckedByDefault = true,
+            RequiresElevation = false,
+            RequiresWindowsUpdateIdle = false,
+            HideWhenAbsent = true,
+            BlockingProcessNames = [],
+            RuleGroups = populatedGroups,
+            DetectedOnMachine = populatedGroups.Count > 0
+        };
+    }
+
+    private List<PortableCategoryRuleGroup> CollectCreatorWorkRuleGroups(CatalogEnvironment environment)
+    {
+        List<PortableCategoryRuleGroup> populatedGroups = BuildPopulatedRuleGroups(
+            BuildCreatorDirectoryGroupSpecs(environment),
+            environment.TargetDrive);
+
+        AppendIfPopulated(populatedGroups, BuildAppleIpswRuleGroup(environment));
+        AppendIfPopulated(populatedGroups, BuildJetBrainsRuleGroup(environment));
+        return populatedGroups;
+    }
+
+    private static DirectoryRuleGroupSpec[] BuildCreatorDirectoryGroupSpecs(CatalogEnvironment environment) =>
+    [
+        new(
+            "creator-capcut",
+            "creator-capcut",
+            ["CapCut"],
+            [CombineIfBasePresent(environment.LocalAppData, "CapCut", "User Data", "Cache")]),
+        new(
+            "creator-canva",
+            "creator-canva",
+            ["Canva"],
+            [
+                CombineIfBasePresent(environment.AppData, "Canva", "Cache", "Cache_Data"),
+                CombineIfBasePresent(environment.AppData, "Canva", "Code Cache"),
+                CombineIfBasePresent(environment.AppData, "Canva", "GPUCache"),
+                CombineIfBasePresent(environment.AppData, "Canva", "DawnCache")
+            ]),
+        new(
+            "creator-zoom",
+            "creator-zoom",
+            ["Zoom"],
+            [
+                CombineIfBasePresent(environment.AppData, "Zoom", "logs"),
+                CombineIfBasePresent(environment.AppData, "Zoom", "Cache"),
+                CombineIfBasePresent(environment.LocalAppData, "Zoom", "Cache")
+            ]),
+        new(
+            "creator-webex",
+            "creator-webex",
+            ["CiscoCollabHost", "WebexHost", "ptoneclk"],
+            [
+                CombineIfBasePresent(environment.LocalAppData, "WebEx", "wbxcache"),
+                CombineIfBasePresent(environment.LocalAppData, "CiscoSpark", "Cache"),
+                CombineIfBasePresent(environment.LocalAppData, "CiscoSpark", "Code Cache"),
+                CombineIfBasePresent(environment.LocalAppData, "CiscoSpark", "GPUCache")
+            ]),
+        new(
+            "creator-vscode",
+            "creator-vscode",
+            ["Code"],
+            [
+                CombineIfBasePresent(environment.AppData, "Code", "CachedExtensionVSIXs"),
+                CombineIfBasePresent(environment.AppData, "Code", "Cache", "Cache_Data"),
+                CombineIfBasePresent(environment.AppData, "Code", "CachedData"),
+                CombineIfBasePresent(environment.AppData, "Code", "Code Cache"),
+                CombineIfBasePresent(environment.AppData, "Code", "GPUCache"),
+                CombineIfBasePresent(environment.AppData, "Code", "Crashpad", "reports"),
+                CombineIfBasePresent(environment.AppData, "Code", "logs")
+            ]),
+        new(
+            "creator-postman",
+            "creator-postman",
+            ["Postman"],
+            [
+                CombineIfBasePresent(environment.AppData, "Postman", "Cache", "Cache_Data"),
+                CombineIfBasePresent(environment.AppData, "Postman", "Code Cache"),
+                CombineIfBasePresent(environment.AppData, "Postman", "GPUCache"),
+                CombineIfBasePresent(environment.AppData, "Postman", "logs")
+            ])
+    ];
+
+    private List<PortableCategoryRuleGroup> BuildPopulatedRuleGroups(
+        IReadOnlyList<DirectoryRuleGroupSpec> specs,
         string targetDrive)
     {
+        List<PortableCategoryRuleGroup> populated = [];
+        foreach (DirectoryRuleGroupSpec spec in specs)
+        {
+            AppendIfPopulated(populated, BuildExistingDirectoriesRuleGroup(spec, targetDrive));
+        }
+
+        return populated;
+    }
+
+    private static void AppendIfPopulated(
+        List<PortableCategoryRuleGroup> destination,
+        PortableCategoryRuleGroup group)
+    {
+        if (group.Rules.Count > 0)
+        {
+            destination.Add(group);
+        }
+    }
+
+    private PortableCategoryRuleGroup BuildAppleIpswRuleGroup(CatalogEnvironment environment)
+    {
+        string?[] candidatePaths =
+        [
+            CombineIfBasePresent(environment.AppData, "Apple Computer", "iTunes", "iPhone Software Updates"),
+            CombineIfBasePresent(environment.AppData, "Apple Computer", "iTunes", "iPad Software Updates"),
+            CombineIfBasePresent(environment.AppData, "Apple Computer", "iTunes", "iPod Software Updates"),
+            CombineIfBasePresent(environment.LocalAppData, "Apple Computer", "iTunes", "iPhone Software Updates"),
+            CombineIfBasePresent(environment.LocalAppData, "Apple Computer", "iTunes", "iPad Software Updates")
+        ];
+
         HashSet<string> seenRoots = new(StringComparer.OrdinalIgnoreCase);
         List<ResolvedAgeDeleteRule> rules = [];
-
         foreach (string? candidatePath in candidatePaths)
         {
-            string? existingRoot = TryNormalizeExistingSafeDirectory(candidatePath, targetDrive);
+            string? existingRoot = TryNormalizeExistingSafeDirectory(candidatePath, environment.TargetDrive);
             if (existingRoot is not null && seenRoots.Add(existingRoot))
             {
-                rules.AddRange(BuildFileAndDirectoryRules($"dev-{groupId}-{seenRoots.Count}", existingRoot));
+                rules.Add(CreateGlobFileRule(
+                    $"creator-apple-ipsw-{seenRoots.Count}",
+                    existingRoot,
+                    AppleIpswGlobs,
+                    minAgeHours: 0));
             }
         }
 
         return new PortableCategoryRuleGroup
         {
-            GroupId = groupId,
+            GroupId = "creator-apple-ipsw",
             Rules = rules,
-            RequiredClosedProcesses = requiredClosedProcesses
+            RequiredClosedProcesses = ["iTunes", "AppleDevices"]
+        };
+    }
+
+    private PortableCategoryRuleGroup BuildJetBrainsRuleGroup(CatalogEnvironment environment)
+    {
+        string? jetBrainsRoot = TryNormalizeExistingSafeDirectory(
+            CombineIfBasePresent(environment.LocalAppData, "JetBrains"),
+            environment.TargetDrive);
+        List<ResolvedAgeDeleteRule> rules = [];
+
+        if (jetBrainsRoot is not null)
+        {
+            HashSet<string> seenRoots = new(StringComparer.OrdinalIgnoreCase);
+            foreach (DirectoryEntrySnapshot ideDir in EnumerateSafeSubdirectories(jetBrainsRoot))
+            {
+                string ideToken = SanitizeRuleIdToken(ideDir.Name);
+                foreach (string leafName in JetBrainsCacheLeafNames)
+                {
+                    string? leafRoot = TryNormalizeExistingSafeDirectory(
+                        Path.Combine(ideDir.FullPath, leafName),
+                        environment.TargetDrive);
+                    if (leafRoot is not null && seenRoots.Add(leafRoot))
+                    {
+                        rules.AddRange(BuildFileAndDirectoryRules(
+                            $"creator-jetbrains-{ideToken}-{leafName}-{seenRoots.Count}",
+                            leafRoot));
+                    }
+                }
+            }
+        }
+
+        return new PortableCategoryRuleGroup
+        {
+            GroupId = "creator-jetbrains",
+            Rules = rules,
+            RequiredClosedProcesses = JetBrainsProcessNames
+        };
+    }
+
+    private PortableCategoryDefinition BuildWindowsOldCategory(CatalogEnvironment environment)
+    {
+        bool detected = environment.SystemVolumeRoot is not null
+            && TryNormalizeExistingSafeDirectory(
+                Path.Combine(environment.SystemVolumeRoot, "Windows.old"),
+                environment.TargetDrive) is not null;
+
+        return new PortableCategoryDefinition
+        {
+            Id = PortableCategoryIds.WindowsOld,
+            Kind = PortableCategoryKind.WindowsOldCleanup,
+            TitleKey = PortableTextKeys.CatWindowsOldTitle,
+            DescriptionKey = PortableTextKeys.CatWindowsOldDesc,
+            CheckedByDefault = false,
+            RequiresElevation = true,
+            RequiresWindowsUpdateIdle = false,
+            HideWhenAbsent = true,
+            BlockingProcessNames = [],
+            RuleGroups = [],
+            DetectedOnMachine = detected
+        };
+    }
+
+    private PortableCategoryDefinition BuildDismWinSxSCategory(CatalogEnvironment environment)
+    {
+        bool detected = environment.SystemVolumeRoot is not null
+            && TryNormalizeExistingSafeDirectory(
+                Path.Combine(environment.WinDir, "WinSxS"),
+                environment.TargetDrive) is not null;
+
+        return new PortableCategoryDefinition
+        {
+            Id = PortableCategoryIds.DismWinSxS,
+            Kind = PortableCategoryKind.DismComponentCleanup,
+            TitleKey = PortableTextKeys.CatDismWinSxSTitle,
+            DescriptionKey = PortableTextKeys.CatDismWinSxSDesc,
+            CheckedByDefault = false,
+            RequiresElevation = true,
+            RequiresWindowsUpdateIdle = true,
+            HideWhenAbsent = true,
+            BlockingProcessNames = [],
+            RuleGroups = [],
+            DetectedOnMachine = detected
+        };
+    }
+
+    private static PortableCategoryDefinition BuildEmptyRootOrphansCategory(CatalogEnvironment environment) =>
+        new()
+        {
+            Id = PortableCategoryIds.EmptyRootOrphans,
+            Kind = PortableCategoryKind.EmptyRootOrphans,
+            TitleKey = PortableTextKeys.CatEmptyRootOrphansTitle,
+            DescriptionKey = PortableTextKeys.CatEmptyRootOrphansDesc,
+            CheckedByDefault = false,
+            RequiresElevation = false,
+            RequiresWindowsUpdateIdle = false,
+            HideWhenAbsent = true,
+            BlockingProcessNames = [],
+            RuleGroups = [],
+            DetectedOnMachine = environment.SystemVolumeRoot is not null
+        };
+
+    private PortableCategoryRuleGroup BuildExistingDirectoriesRuleGroup(
+        DirectoryRuleGroupSpec spec,
+        string targetDrive)
+    {
+        HashSet<string> seenRoots = new(StringComparer.OrdinalIgnoreCase);
+        List<ResolvedAgeDeleteRule> rules = [];
+
+        foreach (string? candidatePath in spec.CandidatePaths)
+        {
+            string? existingRoot = TryNormalizeExistingSafeDirectory(candidatePath, targetDrive);
+            if (existingRoot is not null && seenRoots.Add(existingRoot))
+            {
+                rules.AddRange(BuildFileAndDirectoryRules($"{spec.RuleIdPrefix}-{seenRoots.Count}", existingRoot));
+            }
+        }
+
+        return new PortableCategoryRuleGroup
+        {
+            GroupId = spec.GroupId,
+            Rules = rules,
+            RequiredClosedProcesses = spec.RequiredClosedProcesses
         };
     }
 
@@ -735,7 +1129,7 @@ public sealed class PortableCatalogBuilder(
         return normalizedPath;
     }
 
-    private string? TryNormalizeExistingSafeDirectory(string? rawPath, string targetDrive)
+    internal string? TryNormalizeExistingSafeDirectory(string? rawPath, string targetDrive)
     {
         string? normalizedPath = TryNormalizeTargetDriveSubpath(rawPath, targetDrive);
         if (normalizedPath is null || HasReparseOrCloudAncestor(normalizedPath))
@@ -752,27 +1146,67 @@ public sealed class PortableCatalogBuilder(
         return normalizedPath;
     }
 
-    private string? TryNormalizeTargetDriveSubpath(string? rawPath, string targetDrive)
+    internal string? TryNormalizeTargetDriveSubpath(string? rawPath, string targetDrive)
+    {
+        string? normalized = TryNormalizePathOnTargetDrive(_fileSystem, rawPath, targetDrive);
+        return normalized is not null && !PathNormalization.IsDriveRoot(normalized)
+            ? normalized
+            : null;
+    }
+
+    private static string? TryResolveParentVolumeRootFromWinDir(
+        IFileSystemBoundary fileSystem,
+        string rawWinDir,
+        string normalizedTargetDrive)
+    {
+        string? normalizedWinDir = TryNormalizePathOnTargetDrive(fileSystem, rawWinDir, normalizedTargetDrive);
+        if (normalizedWinDir is null || PathNormalization.IsDriveRoot(normalizedWinDir))
+        {
+            return null;
+        }
+
+        string? parentDirectory = Path.GetDirectoryName(normalizedWinDir);
+        return string.IsNullOrWhiteSpace(parentDirectory)
+            ? null
+            : PathNormalization.TrimTrailingSeparatorUnlessDriveRoot(parentDirectory);
+    }
+
+    private static bool IsPathOnTargetDrive(
+        IFileSystemBoundary fileSystem,
+        string? rawPath,
+        string normalizedTargetDrive) =>
+        TryNormalizePathOnTargetDrive(fileSystem, rawPath, normalizedTargetDrive) is not null;
+
+    private static string? TryNormalizePathOnTargetDrive(
+        IFileSystemBoundary fileSystem,
+        string? rawPath,
+        string normalizedTargetDrive)
     {
         if (string.IsNullOrWhiteSpace(rawPath) || !PathNormalization.HasValidDriveRootPrefix(rawPath))
         {
             return null;
         }
 
-        string normalized = PathNormalization.TrimTrailingSeparatorUnlessDriveRoot(
-            _fileSystem.NormalizeLongPath(rawPath));
-        if (!PathNormalization.HasValidDriveRootPrefix(normalized) || PathNormalization.IsDriveRoot(normalized))
+        string rawDrive = PathNormalization.NormalizeDriveRoot(rawPath[..3]);
+        if (!string.Equals(rawDrive, normalizedTargetDrive, StringComparison.OrdinalIgnoreCase))
         {
             return null;
         }
 
-        string rootDrive = PathNormalization.NormalizeDriveRoot(normalized[..3]);
-        return string.Equals(rootDrive, targetDrive, StringComparison.OrdinalIgnoreCase)
+        string normalized = PathNormalization.TrimTrailingSeparatorUnlessDriveRoot(
+            fileSystem.NormalizeLongPath(rawPath));
+        if (!PathNormalization.HasValidDriveRootPrefix(normalized))
+        {
+            return null;
+        }
+
+        string normalizedDrive = PathNormalization.NormalizeDriveRoot(normalized[..3]);
+        return string.Equals(normalizedDrive, normalizedTargetDrive, StringComparison.OrdinalIgnoreCase)
             ? normalized
             : null;
     }
 
-    private bool HasReparseOrCloudAncestor(string normalizedPath)
+    internal bool HasReparseOrCloudAncestor(string normalizedPath)
     {
         foreach (string ancestor in PathNormalization.GetAncestorDirectoriesBelowDriveRoot(normalizedPath))
         {
@@ -819,9 +1253,14 @@ public sealed class PortableCatalogBuilder(
         return false;
     }
 
-    private string? ReadTrimmedEnvironmentVariable(string variableName)
+    private string? ReadTrimmedEnvironmentVariable(string variableName) =>
+        ReadTrimmedEnvironmentVariable(_systemEnvironment, variableName);
+
+    private static string? ReadTrimmedEnvironmentVariable(
+        ISystemEnvironmentBoundary systemEnvironment,
+        string variableName)
     {
-        string? value = _systemEnvironment.GetEnvironmentVariable(variableName);
+        string? value = systemEnvironment.GetEnvironmentVariable(variableName);
         return string.IsNullOrWhiteSpace(value) ? null : value.Trim();
     }
 
@@ -881,6 +1320,12 @@ public sealed class PortableCatalogBuilder(
 
     private sealed record CacheLeafSpec(string RelativePath, string RuleToken);
 
+    private sealed record DirectoryRuleGroupSpec(
+        string GroupId,
+        string RuleIdPrefix,
+        IReadOnlyList<string> RequiredClosedProcesses,
+        IReadOnlyList<string?> CandidatePaths);
+
     private sealed record ChromiumBrowserSpec(
         string CategoryId,
         string TitleKey,
@@ -894,8 +1339,10 @@ public sealed class PortableCatalogBuilder(
         public required bool IsElevated { get; init; }
         public string? Temp { get; init; }
         public string? LocalAppData { get; init; }
+        public string? LocalLow { get; init; }
         public string? AppData { get; init; }
         public required string WinDir { get; init; }
         public required string ProgramData { get; init; }
+        public string? SystemVolumeRoot { get; init; }
     }
 }

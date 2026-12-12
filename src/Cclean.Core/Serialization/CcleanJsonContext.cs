@@ -16,6 +16,7 @@ namespace Cclean.Serialization;
 [JsonSerializable(typeof(ApplyAuditReport))]
 [JsonSerializable(typeof(PortableSettings))]
 [JsonSerializable(typeof(PortableCleanAuditReport))]
+[JsonSerializable(typeof(DevRelocationResult))]
 public sealed partial class CcleanJsonContext : JsonSerializerContext
 {
 }

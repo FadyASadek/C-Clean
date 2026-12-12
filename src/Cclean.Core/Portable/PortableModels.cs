@@ -13,7 +13,37 @@ public sealed class PortableSettings
 public enum PortableCategoryKind
 {
     FileRules,
-    RecycleBin
+    RecycleBin,
+    HeuristicAppCaches,
+    WindowsOldCleanup,
+    DismComponentCleanup,
+    EmptyRootOrphans
+}
+
+public enum HeuristicConfidence
+{
+    High,
+    Medium
+}
+
+public enum SpaceInsightKind
+{
+    TelegramMedia,
+    WhatsAppMedia,
+    DownloadsLarge,
+    DesktopLarge,
+    AppleMobileBackup,
+    HibernationFile,
+    DockerWslVhdx,
+    AiWorkspaceState,
+    LargeAppDataOrProgramFiles
+}
+
+public enum DiagnosticSeverity
+{
+    Info,
+    Warning,
+    Critical
 }
 
 public enum PortableCategoryBlockReason
@@ -75,6 +105,87 @@ public sealed class PortableCategoryScanItem
     public required int LockedSkippedDuringScan { get; init; }
     public CleanupPlan? Plan { get; init; }
     public ResolvedConfig? TrustedConfig { get; init; }
+    public IReadOnlyList<PortableDiscoveredSubItem> SubItems { get; init; } = [];
+    public IReadOnlyList<string> TargetPaths { get; init; } = [];
+    public string? WarningNoteKey { get; init; }
+}
+
+public sealed class PortableDiscoveredSubItem
+{
+    public required string Id { get; init; }
+    public required string AppName { get; init; }
+    public required string RelativeLeafLabel { get; init; }
+    public required string FullPath { get; init; }
+    public required long ReclaimableBytes { get; init; }
+    public required long ItemCount { get; init; }
+    public required HeuristicConfidence Confidence { get; init; }
+    public required bool IsSelectable { get; init; }
+    public required bool CheckedByDefault { get; init; }
+    public required IReadOnlyList<string> BlockingProcesses { get; init; }
+    public required IReadOnlyList<string> RequiredClosedProcesses { get; init; }
+    public CleanupPlan? Plan { get; init; }
+    public ResolvedConfig? TrustedConfig { get; init; }
+}
+
+public sealed class SpaceInsightItem
+{
+    public required string Id { get; init; }
+    public required SpaceInsightKind Kind { get; init; }
+    public required string TitleKey { get; init; }
+    public required string DescriptionKey { get; init; }
+    public required string DisplayName { get; init; }
+    public required string FolderPath { get; init; }
+    public required long SizeBytes { get; init; }
+    public required bool CanOpenFolder { get; init; }
+    public required bool CanDisableHibernation { get; init; }
+    public IReadOnlyList<string> TopSubItems { get; init; } = [];
+}
+
+public sealed class HealthDiagnosticItem
+{
+    public required string Id { get; init; }
+    public required DiagnosticSeverity Severity { get; init; }
+    public required string TitleKey { get; init; }
+    public required string SummaryKey { get; init; }
+    public required string RecommendationKey { get; init; }
+    public IReadOnlyList<string> FormatArgs { get; init; } = [];
+    public string? AffectedPath { get; init; }
+}
+
+public sealed class InternalDriveCandidate
+{
+    public required string DriveRoot { get; init; }
+    public required StorageBusKind BusKind { get; init; }
+    public required long TotalBytes { get; init; }
+    public required long FreeBytes { get; init; }
+    public required string SuggestedDevCacheRoot { get; init; }
+}
+
+public sealed class DevRelocationOpportunity
+{
+    public required long CurrentSystemDriveCacheBytes { get; init; }
+    public required IReadOnlyList<string> DetectedCacheRoots { get; init; }
+    public required IReadOnlyList<InternalDriveCandidate> EligibleInternalDrives { get; init; }
+    public required IReadOnlyList<string> ActiveBlockingProcesses { get; init; }
+    public bool IsAvailable => EligibleInternalDrives.Count > 0 && DetectedCacheRoots.Count > 0;
+}
+
+public sealed class DevRelocationResult
+{
+    public required bool Succeeded { get; init; }
+    public required string TargetDevCacheRoot { get; init; }
+    public required long BytesClearedFromSystemDrive { get; init; }
+    public required IReadOnlyDictionary<string, string> AppliedEnvironmentVariables { get; init; }
+    public required IReadOnlyList<string> BlockingProcesses { get; init; }
+    public required string Details { get; init; }
+}
+
+public sealed class HibernationDisableResult
+{
+    public required bool Succeeded { get; init; }
+    public required long EstimatedBytesFreed { get; init; }
+    public required DriveSpaceSnapshot UpdatedDriveSpace { get; init; }
+    public required string Details { get; init; }
 }
 
 public sealed record PortableScanProgress(
@@ -94,6 +205,9 @@ public sealed class PortableScanResult
     public required IReadOnlyList<PortableCategoryScanItem> Categories { get; init; }
     public required long TotalReclaimableBytes { get; init; }
     public required long SafeDefaultReclaimableBytes { get; init; }
+    public IReadOnlyList<SpaceInsightItem> SpaceInsights { get; init; } = [];
+    public IReadOnlyList<HealthDiagnosticItem> HealthDiagnostics { get; init; } = [];
+    public DevRelocationOpportunity? DevRelocation { get; init; }
 }
 
 public sealed record PortableCleanProgress(
