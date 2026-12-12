@@ -35,6 +35,10 @@ public sealed class HardGuardrailTamperTests
     [InlineData(@"\\?\C:\Windows\WinSxS", PathGuardStatus.RejectedInvalidPath)]
     [InlineData(@"C:\Users\SyntheticUser\AppData\Local\Temp\..\Claude-Data\session.db", PathGuardStatus.RejectedInvalidPath)]
     [InlineData(@"C:\Users\SyntheticUser\AppData\Local\Temp\stale.tmp:ads", PathGuardStatus.RejectedInvalidPath)]
+    [InlineData(@"C:\Windows\System32.\cmd.exe", PathGuardStatus.RejectedInvalidPath)]
+    [InlineData(@"C:\Users\SyntheticUser\AppData\Local\Temp\ ", PathGuardStatus.RejectedInvalidPath)]
+    [InlineData(@"C:\Users\SyntheticUser\AppData\Local\Temp\...", PathGuardStatus.RejectedInvalidPath)]
+    [InlineData(@"C:\Users\SyntheticUser\AppData\Local\Temp\Claude-Data.\state.db", PathGuardStatus.RejectedInvalidPath)]
     public void PathGuard_ProductionConfigProtectedPaths_HardRejectsWithoutTouchingDisk(
         string candidatePath,
         PathGuardStatus expectedStatus)
@@ -151,6 +155,181 @@ public sealed class HardGuardrailTamperTests
         Assert.Equal("DO-NOT-DELETE-E-DRIVE-FILE", File.ReadAllText(realSandboxFile));
     }
 
+    [Theory]
+    [InlineData(@"C:\\")]
+    [InlineData(@"C:\\\")]
+    [InlineData("C://")]
+    public void SafetyPolicy_MultiSlashDriveRootInAllowedRoots_ExcludesDriveRootAndDeniesRootFiles(
+        string driveRootVariant)
+    {
+        SafetyPolicy policy = new(@"C:\", [driveRootVariant]);
+
+        Assert.Empty(policy.AllowedDeleteRoots);
+        Assert.False(policy.IsStrictlyInsideAllowedRoot(@"C:\arbitrary.tmp"));
+        Assert.False(policy.IsStrictlyInsideAllowedRoot(@"C:\Users\SyntheticUser\arbitrary.tmp"));
+        Assert.True(HardProtectedPaths.IsHardProtected(@"C:\arbitrary.tmp", policy));
+    }
+
+    [Fact]
+    public void NestedProtectedClaudeDataDirectory_InPlannedTempFolder_HardRejectsInspectionAndExecution()
+    {
+        using IsolatedSandbox sandbox = new();
+        CloudAttributeOverlayBoundary boundary = new();
+        ResolvedConfig config = sandbox.BuildResolvedConfig(boundary);
+        PathGuard pathGuard = new(boundary, SafetyPolicy.FromConfig(config));
+
+        string plannedDir = sandbox.CreateDirectory(Path.Combine(sandbox.TempPath, "abcd1234.tmp"));
+        string installerFile = sandbox.CreateFile(
+            Path.Combine(plannedDir, "vs_installer.exe"),
+            "stub-installer-binary",
+            StaleTimestampUtc);
+        string nestedClaudeDir = sandbox.CreateDirectory(Path.Combine(plannedDir, "Claude-Data"));
+        string protectedStateFile = sandbox.CreateFile(
+            Path.Combine(nestedClaudeDir, "session.db"),
+            "PROTECTED-CLAUDE-STATE",
+            StaleTimestampUtc);
+        sandbox.SetDirectoryWriteTimeUtc(nestedClaudeDir, StaleTimestampUtc);
+        sandbox.SetDirectoryWriteTimeUtc(plannedDir, StaleTimestampUtc);
+
+        DirectoryTreeInspection inspection = pathGuard.InspectDirectoryTree(plannedDir);
+
+        Assert.False(inspection.IsSafe);
+        Assert.Equal(PathGuardStatus.RejectedProtectedPath, inspection.UnsafeStatus);
+
+        long totalBytes = new FileInfo(installerFile).Length + new FileInfo(protectedStateFile).Length;
+        CleanupPlan plan = CreateSandboxPlan(
+            config,
+            PlanTier.Safe,
+            ageDeleteItems:
+            [
+                new AgeDeleteItem
+                {
+                    RuleId = "vs-installer-temp-dirs",
+                    Path = plannedDir,
+                    EntryKind = TargetEntryKind.Directory,
+                    SizeBytes = totalBytes,
+                    FileCount = 2,
+                    LastWriteTimeUtc = StaleTimestampUtc,
+                    MaxDescendantWriteTimeUtc = StaleTimestampUtc,
+                    NestedReparsePointsVerified = 0
+                }
+            ],
+            toolCommandItems: []);
+
+        PlanExecutor executor = new(
+            boundary,
+            new StubProcessInspector(),
+            new StubToolCommandRunner(),
+            new FixedTimeProvider(FixedNowUtc));
+
+        ApplyAuditReport report = executor.Execute(
+            plan,
+            config,
+            Path.Combine(sandbox.StatePath, "nested-protected-plan.json"));
+
+        Assert.True(report.HasHardRejections);
+        Assert.Equal(0, report.DeletedCount);
+        Assert.Equal(1, report.RejectedCount);
+
+        AgeDeleteAuditOutcome outcome = Assert.Single(report.AgeDeleteOutcomes);
+        Assert.Equal(AuditActionStatus.RejectedByGuardrail, outcome.Status);
+
+        Assert.Empty(boundary.DeleteCalls);
+        Assert.True(File.Exists(protectedStateFile));
+        Assert.Equal("PROTECTED-CLAUDE-STATE", File.ReadAllText(protectedStateFile));
+        Assert.True(File.Exists(installerFile));
+    }
+
+    [Fact]
+    public void Execute_TamperedWslTierDuplicateDevCommandAndInvalidTier_RejectsForbiddenActionsAndThrowsOnInvalidEnum()
+    {
+        using IsolatedSandbox sandbox = new();
+        CloudAttributeOverlayBoundary boundary = new();
+        ResolvedConfig config = sandbox.BuildResolvedConfig(boundary);
+        StubProcessInspector idleProcesses = new();
+        FixedTimeProvider timeProvider = new(FixedNowUtc);
+
+        string staleTempFile = sandbox.CreateFile(
+            Path.Combine(sandbox.TempPath, "stale-wsl-bait.tmp"),
+            "STALE-BAIT-PAYLOAD",
+            StaleTimestampUtc);
+        long staleTempBytes = new FileInfo(staleTempFile).Length;
+
+        AgeDeleteItem validDeleteItem = new()
+        {
+            RuleId = "stale-temp-files",
+            Path = staleTempFile,
+            EntryKind = TargetEntryKind.File,
+            SizeBytes = staleTempBytes,
+            FileCount = 1,
+            LastWriteTimeUtc = StaleTimestampUtc,
+            MaxDescendantWriteTimeUtc = StaleTimestampUtc,
+            NestedReparsePointsVerified = 0
+        };
+
+        CleanupPlan tamperedWslPlan = CreateSandboxPlan(
+            config,
+            PlanTier.Wsl,
+            ageDeleteItems: [validDeleteItem],
+            toolCommandItems: [CreateNugetToolCommand()]);
+
+        StubToolCommandRunner wslCommandRunner = new();
+        PlanExecutor wslExecutor = new(boundary, idleProcesses, wslCommandRunner, timeProvider);
+        ApplyAuditReport wslReport = wslExecutor.Execute(
+            tamperedWslPlan,
+            config,
+            Path.Combine(sandbox.StatePath, "tampered-wsl-plan.json"));
+
+        Assert.True(wslReport.HasHardRejections);
+        Assert.Equal(0, wslReport.DeletedCount);
+        Assert.Equal(0, wslReport.CommandsExecutedCount);
+        Assert.Equal(2, wslReport.RejectedCount);
+        Assert.Equal(AuditActionStatus.RejectedByGuardrail, Assert.Single(wslReport.AgeDeleteOutcomes).Status);
+        Assert.Equal(AuditActionStatus.RejectedTamperedCommand, Assert.Single(wslReport.ToolCommandOutcomes).Status);
+        Assert.Empty(boundary.DeleteCalls);
+        Assert.Empty(wslCommandRunner.Invocations);
+        Assert.True(File.Exists(staleTempFile));
+
+        CleanupPlan duplicateDevPlan = CreateSandboxPlan(
+            config,
+            PlanTier.Dev,
+            ageDeleteItems: [],
+            toolCommandItems: [CreateNugetToolCommand(), CreateNugetToolCommand()]);
+
+        StubToolCommandRunner devCommandRunner = new();
+        PlanExecutor devExecutor = new(boundary, idleProcesses, devCommandRunner, timeProvider);
+        ApplyAuditReport devReport = devExecutor.Execute(
+            duplicateDevPlan,
+            config,
+            Path.Combine(sandbox.StatePath, "duplicate-dev-plan.json"));
+
+        Assert.True(devReport.HasHardRejections);
+        Assert.Equal(1, devReport.CommandsExecutedCount);
+        Assert.Equal(1, devReport.RejectedCount);
+        Assert.Equal(2, devReport.ToolCommandOutcomes.Count);
+        Assert.Equal(AuditActionStatus.Executed, devReport.ToolCommandOutcomes[0].Status);
+        Assert.Equal(AuditActionStatus.RejectedTamperedCommand, devReport.ToolCommandOutcomes[1].Status);
+        RecordedToolCommand executedCommand = Assert.Single(devCommandRunner.Invocations);
+        Assert.Equal("dotnet", executedCommand.Executable);
+        Assert.Equal("nuget locals http-cache --clear", executedCommand.Arguments);
+
+        CleanupPlan invalidTierPlan = CreateSandboxPlan(
+            config,
+            (PlanTier)99,
+            ageDeleteItems: [validDeleteItem],
+            toolCommandItems: [CreateNugetToolCommand()]);
+
+        StubToolCommandRunner invalidTierRunner = new();
+        PlanExecutor invalidTierExecutor = new(boundary, idleProcesses, invalidTierRunner, timeProvider);
+        Assert.Throws<InvalidDataException>(() => invalidTierExecutor.Execute(
+            invalidTierPlan,
+            config,
+            Path.Combine(sandbox.StatePath, "invalid-tier-plan.json")));
+        Assert.Empty(boundary.DeleteCalls);
+        Assert.Empty(invalidTierRunner.Invocations);
+        Assert.True(File.Exists(staleTempFile));
+    }
+
     private static ResolvedConfig LoadProductionConfigWithSyntheticEnv(
         IFileSystemBoundary boundary,
         string fallbackStateDir)
@@ -176,5 +355,37 @@ public sealed class HardGuardrailTamperTests
             LastWriteTimeUtc = StaleTimestampUtc,
             MaxDescendantWriteTimeUtc = StaleTimestampUtc,
             NestedReparsePointsVerified = 0
+        };
+
+    private static CleanupPlan CreateSandboxPlan(
+        ResolvedConfig config,
+        PlanTier tier,
+        IReadOnlyList<AgeDeleteItem> ageDeleteItems,
+        IReadOnlyList<ToolCommandItem> toolCommandItems) =>
+        new()
+        {
+            SchemaVersion = PlanGenerator.SupportedPlanSchemaVersion,
+            GeneratedAtUtc = FixedNowUtc.UtcDateTime,
+            MachineName = config.Machine.MachineName,
+            ProfileName = config.Machine.ProfileName,
+            DevCacheRoot = config.Machine.DevCacheRoot,
+            TargetDrive = config.TargetDrive,
+            Tier = tier,
+            AgeDeleteItems = ageDeleteItems,
+            ToolCommandItems = toolCommandItems,
+            ReportOnlyItems = [],
+            WslManualSteps = [],
+            SkippedCandidates = []
+        };
+
+    private static ToolCommandItem CreateNugetToolCommand() =>
+        new()
+        {
+            RuleId = "nuget-http-cache",
+            Executable = "dotnet",
+            Arguments = "nuget locals http-cache --clear",
+            Status = ToolCommandStatus.Ready,
+            BlockingProcesses = [],
+            CoveredPaths = []
         };
 }

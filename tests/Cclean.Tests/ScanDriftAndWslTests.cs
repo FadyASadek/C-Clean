@@ -314,6 +314,112 @@ public sealed class ScanDriftAndWslTests
         Assert.True(File.Exists(vhdxPath));
     }
 
+    [Fact]
+    public void WslAdvisor_RedirectedDockerDiskJunction_SkipsVhdxFromEstimateAndGuidance()
+    {
+        using IsolatedSandbox sandbox = new();
+        WindowsFileSystemBoundary fileSystem = new();
+        ResolvedConfig config = sandbox.BuildResolvedConfig(fileSystem);
+
+        string victimVhdxPath = sandbox.CreateFileWithSize(
+            Path.Combine(sandbox.VictimPath, "docker_data.vhdx"),
+            byteCount: 8192);
+        string dockerDiskJunction = sandbox.CreateJunction(
+            Path.Combine(sandbox.LocalAppDataPath, "Docker", "wsl", "disk"),
+            sandbox.VictimPath);
+
+        Assert.True(File.Exists(Path.Combine(dockerDiskJunction, "docker_data.vhdx")));
+
+        WslAdvisor advisor = new(fileSystem, new StubProcessInspector());
+        IReadOnlyList<WslManualStep> steps = advisor.BuildManualSteps(config);
+
+        WslManualStep vhdxStep = Assert.Single(steps, step => step.StepId == "vhdx-manual-compaction");
+        Assert.Null(vhdxStep.EstimatedBytes);
+        Assert.DoesNotContain("docker_data.vhdx", vhdxStep.Guidance, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(sandbox.VictimPath, vhdxStep.Guidance, StringComparison.OrdinalIgnoreCase);
+        Assert.True(File.Exists(victimVhdxPath));
+        Assert.Equal(8192, new FileInfo(victimVhdxPath).Length);
+    }
+
+    [Fact]
+    public void ParseWslConfigContent_Utf8BomQuotedValuesAndTrailingOtherSection_PreservesWsl2Settings()
+    {
+        const string configPath = @"E:\synthetic\.wslconfig";
+        const string rawContent =
+            "\uFEFF[wsl2]\nnetworkingMode=\"mirrored\"\ndnsTunneling=\"true\"\n[other]\nnetworkingMode=nat\ndnsTunneling=false\n";
+
+        WslConfigInspection inspection = WslAdvisor.ParseWslConfigContent(configPath, rawContent);
+
+        Assert.True(inspection.ConfigExists);
+        Assert.Equal(configPath, inspection.ConfigPath);
+        Assert.Equal("mirrored", inspection.NetworkingMode);
+        Assert.True(inspection.DnsTunnelingEnabled);
+    }
+
+    [Fact]
+    public void DriftAnalyze_MixedRootSnapshotsAndExtremeSinceLookback_FiltersToMatchingRootWithoutOverflow()
+    {
+        using IsolatedSandbox sandbox = new();
+        ResolvedConfig config = sandbox.BuildResolvedConfig();
+        SnapshotStore store = new(sandbox.DatabasePath);
+
+        string fullRoot = sandbox.RootPath;
+        string subRoot = sandbox.LocalAppDataPath;
+        string fullRootFolder = Path.Combine(fullRoot, "Workspaces");
+        string subRootFolder = Path.Combine(subRoot, "AppCache");
+
+        long fullSnapshot1 = store.SaveSnapshot(
+            CreateMetadata(FixedNowUtc.AddDays(-10).UtcDateTime, fullRoot, totalBytes: 100_000, totalFiles: 100, totalDirs: 10),
+            [
+                new FolderStatRecord(fullRoot, Depth: 0, SizeBytes: 100_000, FileCount: 100, DirCount: 10),
+                new FolderStatRecord(fullRootFolder, Depth: 1, SizeBytes: 100_000, FileCount: 100, DirCount: 10)
+            ]);
+        long subSnapshot1 = store.SaveSnapshot(
+            CreateMetadata(FixedNowUtc.AddDays(-5).UtcDateTime, subRoot, totalBytes: 2_000, totalFiles: 2, totalDirs: 1),
+            [
+                new FolderStatRecord(subRoot, Depth: 0, SizeBytes: 2_000, FileCount: 2, DirCount: 1),
+                new FolderStatRecord(subRootFolder, Depth: 1, SizeBytes: 2_000, FileCount: 2, DirCount: 1)
+            ]);
+
+        DriftAnalyzer analyzer = new();
+        DriftReport singleSubrootReport = analyzer.Analyze(store, config);
+
+        Assert.True(singleSubrootReport.IsSingleSnapshotSummary);
+        Assert.Equal(subSnapshot1, singleSubrootReport.LatestSnapshot.Id);
+        Assert.Null(singleSubrootReport.BaselineSnapshot);
+        Assert.NotEqual(fullSnapshot1, singleSubrootReport.LatestSnapshot.Id);
+
+        long fullSnapshot2 = store.SaveSnapshot(
+            CreateMetadata(FixedNowUtc.AddDays(-2).UtcDateTime, fullRoot, totalBytes: 250_000, totalFiles: 250, totalDirs: 25),
+            [
+                new FolderStatRecord(fullRoot, Depth: 0, SizeBytes: 250_000, FileCount: 250, DirCount: 25),
+                new FolderStatRecord(fullRootFolder, Depth: 1, SizeBytes: 250_000, FileCount: 250, DirCount: 25)
+            ]);
+        long subSnapshot2 = store.SaveSnapshot(
+            CreateMetadata(FixedNowUtc.UtcDateTime, subRoot, totalBytes: 7_000, totalFiles: 7, totalDirs: 1),
+            [
+                new FolderStatRecord(subRoot, Depth: 0, SizeBytes: 7_000, FileCount: 7, DirCount: 1),
+                new FolderStatRecord(subRootFolder, Depth: 1, SizeBytes: 7_000, FileCount: 7, DirCount: 1)
+            ]);
+
+        DriftReport defaultReport = analyzer.Analyze(store, config);
+
+        Assert.False(defaultReport.IsSingleSnapshotSummary);
+        Assert.NotNull(defaultReport.BaselineSnapshot);
+        Assert.Equal(subSnapshot2, defaultReport.LatestSnapshot.Id);
+        Assert.Equal(subSnapshot1, defaultReport.BaselineSnapshot.Id);
+        Assert.NotEqual(fullSnapshot2, defaultReport.BaselineSnapshot.Id);
+        Assert.Equal(5_000, defaultReport.TotalDeltaBytes);
+
+        DriftReport extremeSinceReport = analyzer.Analyze(store, config, "99999999d");
+
+        Assert.False(extremeSinceReport.IsSingleSnapshotSummary);
+        Assert.NotNull(extremeSinceReport.BaselineSnapshot);
+        Assert.Equal(subSnapshot2, extremeSinceReport.LatestSnapshot.Id);
+        Assert.Equal(subSnapshot1, extremeSinceReport.BaselineSnapshot.Id);
+        Assert.Equal(5_000, extremeSinceReport.TotalDeltaBytes);
+    }
+
     private static SnapshotMetadata CreateMetadata(
         DateTime capturedAtUtc,
         string rootPath,
