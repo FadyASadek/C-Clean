@@ -52,12 +52,7 @@ public sealed partial class ConfigLoader
             return Path.GetFullPath(explicitConfigPath);
         }
 
-        string currentDirectoryCandidate = Path.Combine(Environment.CurrentDirectory, "cclean.config.json");
-        if (File.Exists(currentDirectoryCandidate))
-        {
-            return currentDirectoryCandidate;
-        }
-
+        // Load only from the binary directory by default so an untrusted CWD cannot hijack SafetyPolicy.
         return Path.Combine(AppContext.BaseDirectory, "cclean.config.json");
     }
 

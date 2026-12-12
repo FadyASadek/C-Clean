@@ -7,10 +7,11 @@ namespace Cclean.Safety;
 public sealed class WindowsFileSystemBoundary : IFileSystemBoundary
 {
     private const int InitialPathBufferLength = 512;
+    private const int ExtendedPathThreshold = 248;
 
     public bool TryGetRawAttributes(string path, out int rawAttributes)
     {
-        uint nativeAttributes = NativePathMethods.GetFileAttributesW(path);
+        uint nativeAttributes = NativePathMethods.GetFileAttributesW(ToNativeWin32Path(path));
         if (nativeAttributes == NativePathMethods.InvalidFileAttributes)
         {
             rawAttributes = 0;
@@ -30,8 +31,9 @@ public sealed class WindowsFileSystemBoundary : IFileSystemBoundary
             return false;
         }
 
-        // Refuse to open any handle on cloud placeholders so cldflt cannot trigger silent recall.
-        if (FileAttributeFlags.IsCloudPlaceholder(rawAttributes))
+        // Refuse to open any handle on cloud placeholders or reparse points before CreateFileW.
+        if (FileAttributeFlags.IsCloudPlaceholder(rawAttributes)
+            || FileAttributeFlags.IsReparsePoint(rawAttributes))
         {
             win32Error = NativePathMethods.ErrorAccessDenied;
             return false;
@@ -39,14 +41,15 @@ public sealed class WindowsFileSystemBoundary : IFileSystemBoundary
 
         // Omitting FILE_FLAG_OPEN_REPARSE_POINT is deliberate: if a TOCTOU race swapped a
         // reparse point after GetFileAttributesW, GetFinalPathNameByHandleW exposes the
-        // redirected target so PathGuard catches canonical divergence.
+        // redirected target so PathGuard catches canonical divergence, while OPEN_NO_RECALL
+        // blocks silent OneDrive hydration if a cloud placeholder raced in.
         using SafeFileHandle queryHandle = NativePathMethods.CreateFileW(
-            path,
+            ToNativeWin32Path(path),
             dwDesiredAccess: 0,
             NativePathMethods.FileShareRead | NativePathMethods.FileShareWrite | NativePathMethods.FileShareDelete,
             IntPtr.Zero,
             NativePathMethods.OpenExisting,
-            NativePathMethods.FileFlagBackupSemantics,
+            NativePathMethods.FileFlagBackupSemantics | NativePathMethods.FileFlagOpenNoRecall,
             IntPtr.Zero);
 
         if (queryHandle.IsInvalid)
@@ -100,60 +103,50 @@ public sealed class WindowsFileSystemBoundary : IFileSystemBoundary
         sizeBytes = 0;
         lastWriteTimeUtc = default;
 
-        if (!TryGetRawAttributes(path, out int rawAttributes)
-            || FileAttributeFlags.IsDirectory(rawAttributes)
-            || FileAttributeFlags.IsReparsePoint(rawAttributes)
-            || FileAttributeFlags.IsCloudPlaceholder(rawAttributes))
+        if (!NativePathMethods.GetFileAttributesExW(
+                ToNativeWin32Path(path),
+                NativePathMethods.GetFileExInfoStandard,
+                out NativePathMethods.Win32FileAttributeData attributeData))
         {
             return false;
         }
 
-        try
+        int rawAttributes = unchecked((int)attributeData.FileAttributes);
+        if (FileAttributeFlags.IsDirectory(rawAttributes)
+            || FileAttributeFlags.IsCloudPlaceholder(rawAttributes)
+            || FileAttributeFlags.IsReparsePoint(rawAttributes))
         {
-            FileInfo fileMetadata = new(path);
-            if (!fileMetadata.Exists)
-            {
-                return false;
-            }
+            return false;
+        }
 
-            sizeBytes = fileMetadata.Length;
-            lastWriteTimeUtc = fileMetadata.LastWriteTimeUtc;
-            return true;
-        }
-        catch (IOException)
-        {
-            return false;
-        }
-        catch (UnauthorizedAccessException)
-        {
-            return false;
-        }
+        sizeBytes = attributeData.FileSize;
+        lastWriteTimeUtc = attributeData.LastWriteTimeUtc;
+        return true;
     }
 
     public bool TryGetDirectoryWriteTimeUtc(string path, out DateTime lastWriteTimeUtc)
     {
         lastWriteTimeUtc = default;
-        if (!TryGetRawAttributes(path, out int rawAttributes)
-            || !FileAttributeFlags.IsDirectory(rawAttributes)
-            || FileAttributeFlags.IsReparsePoint(rawAttributes)
-            || FileAttributeFlags.IsCloudPlaceholder(rawAttributes))
+
+        // Atomic GetFileAttributesExW avoids Directory.GetLastWriteTimeUtc returning 1601-01-01 on failure.
+        if (!NativePathMethods.GetFileAttributesExW(
+                ToNativeWin32Path(path),
+                NativePathMethods.GetFileExInfoStandard,
+                out NativePathMethods.Win32FileAttributeData attributeData))
         {
             return false;
         }
 
-        try
-        {
-            lastWriteTimeUtc = Directory.GetLastWriteTimeUtc(path);
-            return true;
-        }
-        catch (IOException)
+        int rawAttributes = unchecked((int)attributeData.FileAttributes);
+        if (!FileAttributeFlags.IsDirectory(rawAttributes)
+            || FileAttributeFlags.IsCloudPlaceholder(rawAttributes)
+            || FileAttributeFlags.IsReparsePoint(rawAttributes))
         {
             return false;
         }
-        catch (UnauthorizedAccessException)
-        {
-            return false;
-        }
+
+        lastWriteTimeUtc = attributeData.LastWriteTimeUtc;
+        return true;
     }
 
     public bool TryReadTextFile(string path, out string content)
@@ -239,13 +232,14 @@ public sealed class WindowsFileSystemBoundary : IFileSystemBoundary
 
     private static bool TryQueryExistingLongPath(string path, out string longPath)
     {
+        string nativePath = ToNativeWin32Path(path);
         char[] pathBuffer = new char[InitialPathBufferLength];
-        uint requiredLength = NativePathMethods.GetLongPathNameW(path, pathBuffer, (uint)pathBuffer.Length);
+        uint requiredLength = NativePathMethods.GetLongPathNameW(nativePath, pathBuffer, (uint)pathBuffer.Length);
 
         if (requiredLength >= pathBuffer.Length)
         {
             pathBuffer = new char[requiredLength + 1];
-            requiredLength = NativePathMethods.GetLongPathNameW(path, pathBuffer, (uint)pathBuffer.Length);
+            requiredLength = NativePathMethods.GetLongPathNameW(nativePath, pathBuffer, (uint)pathBuffer.Length);
         }
 
         if (requiredLength == 0 || requiredLength >= pathBuffer.Length)
@@ -254,8 +248,20 @@ public sealed class WindowsFileSystemBoundary : IFileSystemBoundary
             return false;
         }
 
-        longPath = new string(pathBuffer, 0, (int)requiredLength);
+        longPath = StripExtendedPathPrefix(new string(pathBuffer, 0, (int)requiredLength));
         return true;
+    }
+
+    private static string ToNativeWin32Path(string path)
+    {
+        if (path.Length >= ExtendedPathThreshold
+            && PathNormalization.HasValidDriveRootPrefix(path)
+            && !path.StartsWith(@"\\?\", StringComparison.Ordinal))
+        {
+            return @"\\?\" + path.Replace('/', '\\');
+        }
+
+        return path;
     }
 
     private static string NormalizeLongPathViaDeepestExistingAncestor(string fullPath)

@@ -9,13 +9,13 @@ public static class PathNormalization
             return path;
         }
 
-        string normalized = path.Replace('/', '\\');
-        if (IsDriveRoot(normalized))
+        string normalized = path.Replace('/', '\\').TrimEnd('\\');
+        if (normalized.Length == 2 && char.IsAsciiLetter(normalized[0]) && normalized[1] == ':')
         {
             return $"{char.ToUpperInvariant(normalized[0])}:\\";
         }
 
-        return normalized.TrimEnd('\\');
+        return normalized;
     }
 
     public static string NormalizeDriveRoot(string driveSpecification)

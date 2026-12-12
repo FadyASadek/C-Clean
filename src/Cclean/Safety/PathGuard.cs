@@ -113,6 +113,12 @@ public sealed class PathGuard
             return false;
         }
 
+        if (candidatePath.Length != candidatePath.Trim().Length)
+        {
+            errorMessage = "Leading or trailing whitespace in paths is forbidden.";
+            return false;
+        }
+
         if (candidatePath.StartsWith(@"\\", StringComparison.Ordinal) || candidatePath.StartsWith("//", StringComparison.Ordinal))
         {
             errorMessage = "Device prefixes and UNC paths are forbidden.";
@@ -131,13 +137,20 @@ public sealed class PathGuard
             return false;
         }
 
-        string[] segments = candidatePath[3..].Split(['\\', '/']);
-        foreach (string segment in segments)
+        string remainder = candidatePath[3..].TrimEnd('\\', '/');
+        if (remainder.Length > 0)
         {
-            if (segment is "." or "..")
+            string[] segments = remainder.Split(['\\', '/']);
+            foreach (string segment in segments)
             {
-                errorMessage = "Relative navigation segments are forbidden.";
-                return false;
+                if (segment.Length == 0
+                    || segment is "." or ".."
+                    || segment.EndsWith('.')
+                    || segment.EndsWith(' '))
+                {
+                    errorMessage = "Empty, relative, or trailing dot/space path segments are forbidden.";
+                    return false;
+                }
             }
         }
 
@@ -223,15 +236,6 @@ public sealed class PathGuard
                     $"Ancestor directory attributes could not be inspected: {ancestorDirectory}");
             }
 
-            if (FileAttributeFlags.IsReparsePoint(ancestorAttributes))
-            {
-                return new PathValidationOutcome(
-                    PathGuardStatus.RejectedReparsePoint,
-                    normalizedPath,
-                    rawAttributes,
-                    $"Ancestor directory is a reparse point: {ancestorDirectory}");
-            }
-
             if (FileAttributeFlags.IsCloudPlaceholder(ancestorAttributes))
             {
                 return new PathValidationOutcome(
@@ -239,6 +243,15 @@ public sealed class PathGuard
                     normalizedPath,
                     rawAttributes,
                     $"Ancestor directory is a cloud placeholder: {ancestorDirectory}");
+            }
+
+            if (FileAttributeFlags.IsReparsePoint(ancestorAttributes))
+            {
+                return new PathValidationOutcome(
+                    PathGuardStatus.RejectedReparsePoint,
+                    normalizedPath,
+                    rawAttributes,
+                    $"Ancestor directory is a reparse point: {ancestorDirectory}");
             }
         }
 
@@ -348,18 +361,18 @@ public sealed class PathGuard
         }
     }
 
-    private static DirectoryTreeInspection? AccumulateAuditEntries(
+    private DirectoryTreeInspection? AccumulateAuditEntries(
         IReadOnlyList<DirectoryEntrySnapshot> entries,
         Stack<string> pendingDirectories,
         DirectoryInspectionAccumulator accumulator)
     {
         foreach (DirectoryEntrySnapshot entry in entries)
         {
-            if (FileAttributeFlags.IsReparsePoint(entry.RawAttributes))
+            if (HardProtectedPaths.IsHardProtected(entry.FullPath, _policy))
             {
                 return CreateUnsafeInspection(
-                    PathGuardStatus.RejectedReparsePoint,
-                    $"Nested reparse point detected: {entry.FullPath}");
+                    PathGuardStatus.RejectedProtectedPath,
+                    $"Nested hard-protected path detected: {entry.FullPath}");
             }
 
             if (FileAttributeFlags.IsCloudPlaceholder(entry.RawAttributes))
@@ -367,6 +380,13 @@ public sealed class PathGuard
                 return CreateUnsafeInspection(
                     PathGuardStatus.RejectedCloudPlaceholder,
                     $"Nested cloud placeholder detected: {entry.FullPath}");
+            }
+
+            if (FileAttributeFlags.IsReparsePoint(entry.RawAttributes))
+            {
+                return CreateUnsafeInspection(
+                    PathGuardStatus.RejectedReparsePoint,
+                    $"Nested reparse point detected: {entry.FullPath}");
             }
 
             accumulator.RecordEntry(entry, pendingDirectories);

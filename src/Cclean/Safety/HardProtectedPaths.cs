@@ -44,7 +44,9 @@ public static class HardProtectedPaths
             return true;
         }
 
-        string[] segments = PathNormalization.GetPathSegmentsBelowDriveRoot(trimmedPath);
+        string[] segments = PathNormalization.GetPathSegmentsBelowDriveRoot(trimmedPath)
+            .Select(NormalizeWin32Segment)
+            .ToArray();
         if (segments.Length == 0)
         {
             return true;
@@ -124,4 +126,8 @@ public static class HardProtectedPaths
             && !StandardWindowsRoots.Contains(segments[0])
             && !policy.IsStrictlyInsideAllowedRoot(trimmedPath);
     }
+
+    // Win32 strips trailing dots and spaces from path segments during lookup.
+    private static string NormalizeWin32Segment(string segment) =>
+        segment.TrimEnd('.', ' ');
 }

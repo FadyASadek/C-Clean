@@ -30,7 +30,7 @@ Running `cclean` with no arguments, `cclean help`, or passing `--help` / `-h` pr
 
 | Flag | Commands | Description |
 |---|---|---|
-| `--config <path>` | `scan`, `drift`, `plan`, `apply` | Path to configuration JSON. Defaults to `.\cclean.config.json`, then `<AppContext.BaseDirectory>\cclean.config.json`. |
+| `--config <path>` | `scan`, `drift`, `plan`, `apply` | Path to configuration JSON. Defaults to `<AppContext.BaseDirectory>\cclean.config.json` (never auto-loaded from CWD). |
 | `--machine <name>` | `scan`, `drift`, `plan`, `apply` | Overrides `Environment.MachineName` when selecting a profile from `machines` (case-insensitive). |
 | `--db <path>` | `scan`, `drift` | Explicit SQLite snapshot database path. Overrides the default off-`C:\` path. |
 
@@ -130,7 +130,7 @@ Every deletion candidate and tool command passes through layered defenses in `Pa
 
 ## Multi-Machine Configuration
 
-Configuration is loaded from `--config <path>`, `.\cclean.config.json`, or `<AppContext.BaseDirectory>\cclean.config.json` (in that order). All keys use camelCase JSON matching `RawCcleanConfig`.
+Configuration is loaded from `--config <path>` or `<AppContext.BaseDirectory>\cclean.config.json` (CWD is intentionally ignored so untrusted directories cannot hijack `SafetyPolicy`). All keys use camelCase JSON matching `RawCcleanConfig`.
 
 ### Top-Level Schema
 

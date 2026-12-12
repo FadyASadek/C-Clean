@@ -49,6 +49,17 @@ public sealed class WindowsToolCommandRunner : IToolCommandRunner
         bool exitedInTime = childProcess.WaitForExit((int)DefaultCommandTimeout.TotalMilliseconds);
         if (!exitedInTime)
         {
+            try
+            {
+                childProcess.Kill(entireProcessTree: true);
+            }
+            catch (InvalidOperationException)
+            {
+            }
+            catch (Win32Exception)
+            {
+            }
+
             return new ToolCommandExecutionOutcome(
                 -1,
                 string.Empty,
@@ -78,6 +89,11 @@ public sealed class WindowsToolCommandRunner : IToolCommandRunner
         foreach (string searchDirectory in pathVariable.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
         {
             string trimmedDirectory = searchDirectory.Trim().Trim('"');
+            if (!Path.IsPathRooted(trimmedDirectory))
+            {
+                continue;
+            }
+
             foreach (string extension in WindowsExecutableExtensions)
             {
                 string candidatePath = Path.Combine(trimmedDirectory, executable + extension);
