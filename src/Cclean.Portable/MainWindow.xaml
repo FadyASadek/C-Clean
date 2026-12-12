@@ -1,0 +1,809 @@
+<Window x:Class="Cclean.Portable.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="{Binding Loc[AppTitle]}"
+        Width="920"
+        Height="740"
+        MinWidth="780"
+        MinHeight="620"
+        WindowStartupLocation="CenterScreen"
+        Background="{StaticResource AppBackgroundBrush}"
+        Foreground="{StaticResource TextPrimaryBrush}"
+        FontFamily="{StaticResource AppFontFamily}"
+        FlowDirection="{Binding Loc.RootFlowDirection}"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
+        TextOptions.TextFormattingMode="Display">
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- Row 0: Top Header Bar -->
+        <Border Grid.Row="0"
+                Background="{StaticResource SurfaceCardBrush}"
+                BorderBrush="{StaticResource BorderSubtleBrush}"
+                BorderThickness="0,0,0,1"
+                Padding="22,14">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <!-- Brand Identity -->
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Border Width="42"
+                            Height="42"
+                            CornerRadius="11"
+                            Background="{StaticResource EmeraldTintBrush}"
+                            BorderBrush="{StaticResource EmeraldBorderBrush}"
+                            BorderThickness="1"
+                            Margin="0,0,12,0">
+                        <Viewbox Width="22" Height="22">
+                            <Canvas Width="24" Height="24">
+                                <Path Data="M12,2 L4,5.2 V11.2 C4,16.5 7.4,21.2 12,22.8 C16.6,21.2 20,16.5 20,11.2 V5.2 Z"
+                                      Stroke="{StaticResource EmeraldBrush}"
+                                      StrokeThickness="2"
+                                      Fill="#1A10B981"
+                                      StrokeLineJoin="Round" />
+                                <Path Data="M8.5,12.2 L11,14.7 L16,9.5"
+                                      Stroke="{StaticResource EmeraldLightBrush}"
+                                      StrokeThickness="2.2"
+                                      StrokeStartLineCap="Round"
+                                      StrokeEndLineCap="Round"
+                                      StrokeLineJoin="Round" />
+                            </Canvas>
+                        </Viewbox>
+                    </Border>
+
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="{Binding Loc[AppTitle]}"
+                                   FlowDirection="LeftToRight"
+                                   HorizontalAlignment="Left"
+                                   FontSize="17"
+                                   FontWeight="Bold"
+                                   Foreground="{StaticResource TextPrimaryBrush}" />
+                        <TextBlock Text="{Binding Loc[AppSubtitle]}"
+                                   HorizontalAlignment="Left"
+                                   FontSize="12"
+                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                   Margin="0,1,0,0" />
+                    </StackPanel>
+                </StackPanel>
+
+                <!-- Status Chips, Elevate CTA & Language Toggle -->
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <!-- Privilege Mode Badge -->
+                    <Border CornerRadius="8"
+                            Padding="10,5"
+                            BorderThickness="1"
+                            VerticalAlignment="Center"
+                            Margin="0,0,8,0">
+                        <Border.Style>
+                            <Style TargetType="{x:Type Border}">
+                                <Setter Property="Background" Value="{StaticResource MutedPillBrush}" />
+                                <Setter Property="BorderBrush" Value="{StaticResource MutedPillBorderBrush}" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsElevated}" Value="True">
+                                        <Setter Property="Background" Value="{StaticResource EmeraldTintBrush}" />
+                                        <Setter Property="BorderBrush" Value="{StaticResource EmeraldBorderBrush}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <TextBlock Text="{Binding ModeBadgeText}" FontSize="11.5" FontWeight="SemiBold">
+                            <TextBlock.Style>
+                                <Style TargetType="{x:Type TextBlock}">
+                                    <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsElevated}" Value="True">
+                                            <Setter Property="Foreground" Value="{StaticResource EmeraldLightBrush}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </Border>
+
+                    <!-- USB Portable Storage Badge -->
+                    <Border CornerRadius="8"
+                            Padding="10,5"
+                            BorderThickness="1"
+                            VerticalAlignment="Center"
+                            Margin="0,0,8,0">
+                        <Border.Style>
+                            <Style TargetType="{x:Type Border}">
+                                <Setter Property="Background" Value="{StaticResource SkyTintBrush}" />
+                                <Setter Property="BorderBrush" Value="{StaticResource SkyBorderBrush}" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsReadOnlyUsbFallback}" Value="True">
+                                        <Setter Property="Background" Value="{StaticResource AmberTintBrush}" />
+                                        <Setter Property="BorderBrush" Value="{StaticResource AmberBorderBrush}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <TextBlock Text="{Binding UsbStorageBadgeText}" FontSize="11.5" FontWeight="SemiBold">
+                            <TextBlock.Style>
+                                <Style TargetType="{x:Type TextBlock}">
+                                    <Setter Property="Foreground" Value="{StaticResource SkyLightBrush}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsReadOnlyUsbFallback}" Value="True">
+                                            <Setter Property="Foreground" Value="{StaticResource AmberLightBrush}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </Border>
+
+                    <!-- Elevate Button (visible only when unelevated) -->
+                    <Button Content="{Binding Loc[ElevateButton]}"
+                            ToolTip="{Binding Loc[ElevateTooltip]}"
+                            Command="{Binding ElevateCommand}"
+                            Style="{StaticResource ElevateButtonStyle}"
+                            Visibility="{Binding ShowElevateButton, Converter={StaticResource BoolToVisibility}}"
+                            VerticalAlignment="Center"
+                            Margin="0,0,10,0" />
+
+                    <!-- Segmented عربي | EN Language Switcher -->
+                    <Border Background="{StaticResource SurfaceDeepBrush}"
+                            BorderBrush="{StaticResource BorderSubtleBrush}"
+                            BorderThickness="1"
+                            CornerRadius="9"
+                            Padding="3"
+                            FlowDirection="LeftToRight"
+                            ToolTip="{Binding Loc[LanguageToggleTooltip]}"
+                            VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal">
+                            <Button Content="عربي"
+                                    Command="{Binding SetArabicCommand}"
+                                    Tag="{Binding Loc.IsArabic}"
+                                    Style="{StaticResource LanguageSegmentButtonStyle}" />
+                            <Button Content="EN"
+                                    Command="{Binding SetEnglishCommand}"
+                                    Tag="{Binding Loc.IsEnglish}"
+                                    Style="{StaticResource LanguageSegmentButtonStyle}" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Row 1: Drive Space Card + Safety Guarantee Strip -->
+        <StackPanel Grid.Row="1" Margin="22,16,22,0">
+            <Border Style="{StaticResource SurfaceCardStyle}" Padding="18,14">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <!-- Drive Title + Letter + Usage Percent -->
+                    <Grid Grid.Row="0" Margin="0,0,0,10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding Loc[DriveSpaceTitle]}"
+                                       FontSize="13.5"
+                                       FontWeight="SemiBold"
+                                       Foreground="{StaticResource TextPrimaryBrush}"
+                                       VerticalAlignment="Center" />
+                            <Border Background="{StaticResource SurfaceDeepBrush}"
+                                    BorderBrush="{StaticResource BorderSubtleBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="6"
+                                    Padding="8,2"
+                                    Margin="10,0,0,0"
+                                    VerticalAlignment="Center">
+                                <TextBlock Text="{Binding DriveRoot}"
+                                           FlowDirection="LeftToRight"
+                                           FontSize="12.5"
+                                           FontWeight="Bold"
+                                           Foreground="{StaticResource SkyLightBrush}" />
+                            </Border>
+                        </StackPanel>
+
+                        <TextBlock Grid.Column="1"
+                                   Text="{Binding DriveUsedPercentText}"
+                                   FlowDirection="LeftToRight"
+                                   FontSize="13.5"
+                                   FontWeight="Bold"
+                                   Foreground="{StaticResource TextPrimaryBrush}"
+                                   VerticalAlignment="Center" />
+                    </Grid>
+
+                    <!-- Live Drive Space Bar -->
+                    <ProgressBar Grid.Row="1"
+                                 Minimum="0"
+                                 Maximum="100"
+                                 Value="{Binding DriveUsedPercent, Mode=OneWay}"
+                                 Style="{StaticResource DriveUsageProgressBarStyle}"
+                                 Margin="0,0,0,10" />
+
+                    <!-- Free / Used / Total Metrics (Numbers Pinned LTR) -->
+                    <Grid Grid.Row="2">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding Loc[DriveFreeLabel]}"
+                                       FontSize="12.5"
+                                       Foreground="{StaticResource TextSecondaryBrush}"
+                                       Margin="0,0,6,0" />
+                            <TextBlock Text="{Binding DriveFreeText}"
+                                       FlowDirection="LeftToRight"
+                                       FontSize="13"
+                                       FontWeight="Bold"
+                                       Foreground="{StaticResource EmeraldLightBrush}" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding Loc[DriveUsedLabel]}"
+                                       FontSize="12.5"
+                                       Foreground="{StaticResource TextSecondaryBrush}"
+                                       Margin="0,0,6,0" />
+                            <TextBlock Text="{Binding DriveUsedText}"
+                                       FlowDirection="LeftToRight"
+                                       FontSize="13"
+                                       FontWeight="SemiBold"
+                                       Foreground="{StaticResource TextPrimaryBrush}" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding Loc[DriveTotalLabel]}"
+                                       FontSize="12.5"
+                                       Foreground="{StaticResource TextSecondaryBrush}"
+                                       Margin="0,0,6,0" />
+                            <TextBlock Text="{Binding DriveTotalText}"
+                                       FlowDirection="LeftToRight"
+                                       FontSize="13"
+                                       FontWeight="SemiBold"
+                                       Foreground="{StaticResource TextSecondaryBrush}" />
+                        </StackPanel>
+                    </Grid>
+                </Grid>
+            </Border>
+
+            <!-- Safety Guarantee Banner -->
+            <Border Background="{StaticResource EmeraldTintBrush}"
+                    BorderBrush="{StaticResource EmeraldBorderBrush}"
+                    BorderThickness="1"
+                    CornerRadius="10"
+                    Padding="14,9"
+                    Margin="0,10,0,0">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <Viewbox Grid.Column="0" Width="16" Height="16" VerticalAlignment="Center" Margin="0,0,10,0">
+                        <Canvas Width="24" Height="24">
+                            <Path Data="M7,11 V7 A5,5 0 0 1 17,7 V11 M5,11 H19 A2,2 0 0 1 21,13 V20 A2,2 0 0 1 19,22 H5 A2,2 0 0 1 3,20 V13 A2,2 0 0 1 5,11 Z"
+                                  Stroke="{StaticResource EmeraldLightBrush}"
+                                  StrokeThickness="2"
+                                  StrokeLineJoin="Round"
+                                  StrokeStartLineCap="Round"
+                                  StrokeEndLineCap="Round" />
+                        </Canvas>
+                    </Viewbox>
+
+                    <TextBlock Grid.Column="1"
+                               Text="{Binding Loc[SafetyBannerText]}"
+                               FontSize="12.5"
+                               FontWeight="SemiBold"
+                               Foreground="{StaticResource EmeraldLightBrush}"
+                               TextWrapping="Wrap"
+                               VerticalAlignment="Center" />
+                </Grid>
+            </Border>
+        </StackPanel>
+
+        <!-- Row 2: Optional Transient Notice (e.g. UAC Elevation Cancelled) -->
+        <Border Grid.Row="2"
+                Background="{StaticResource AmberTintBrush}"
+                BorderBrush="{StaticResource AmberBorderBrush}"
+                BorderThickness="1"
+                CornerRadius="10"
+                Padding="14,8"
+                Margin="22,10,22,0"
+                Visibility="{Binding HasTransientNotice, Converter={StaticResource BoolToVisibility}}">
+            <TextBlock Text="{Binding TransientNoticeText}"
+                       FontSize="12.5"
+                       FontWeight="SemiBold"
+                       Foreground="{StaticResource AmberLightBrush}"
+                       TextWrapping="Wrap" />
+        </Border>
+
+        <!-- Row 3: 3-Step Horizontal Stepper -->
+        <Grid Grid.Row="3" Margin="22,14,22,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="12" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="12" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <Border Grid.Column="0" Tag="{Binding Step1State}" Style="{StaticResource StepPillBorderStyle}">
+                <TextBlock Text="{Binding Loc[Step1Label]}"
+                           Tag="{Binding Step1State}"
+                           Style="{StaticResource StepPillTextStyle}"
+                           HorizontalAlignment="Center" />
+            </Border>
+
+            <Border Grid.Column="2" Tag="{Binding Step2State}" Style="{StaticResource StepPillBorderStyle}">
+                <TextBlock Text="{Binding Loc[Step2Label]}"
+                           Tag="{Binding Step2State}"
+                           Style="{StaticResource StepPillTextStyle}"
+                           HorizontalAlignment="Center" />
+            </Border>
+
+            <Border Grid.Column="4" Tag="{Binding Step3State}" Style="{StaticResource StepPillBorderStyle}">
+                <TextBlock Text="{Binding Loc[Step3Label]}"
+                           Tag="{Binding Step3State}"
+                           Style="{StaticResource StepPillTextStyle}"
+                           HorizontalAlignment="Center" />
+            </Border>
+        </Grid>
+
+        <!-- Row 4: Main Content Area (Workflow State Machine Views) -->
+        <Grid Grid.Row="4" Margin="22,14,22,16">
+
+            <!-- VIEW 1: Ready To Scan Hero Card -->
+            <Border Style="{StaticResource SurfaceCardStyle}"
+                    Padding="36,34"
+                    VerticalAlignment="Center"
+                    Visibility="{Binding IsReadyToScan, Converter={StaticResource BoolToVisibility}}">
+                <StackPanel HorizontalAlignment="Center" MaxWidth="540">
+                    <Border Width="68"
+                            Height="68"
+                            CornerRadius="34"
+                            Background="{StaticResource EmeraldTintBrush}"
+                            BorderBrush="{StaticResource EmeraldBorderBrush}"
+                            BorderThickness="1.5"
+                            HorizontalAlignment="Center"
+                            Margin="0,0,0,18">
+                        <Viewbox Width="34" Height="34">
+                            <Canvas Width="24" Height="24">
+                                <Path Data="M12,2 L4,5.2 V11.2 C4,16.5 7.4,21.2 12,22.8 C16.6,21.2 20,16.5 20,11.2 V5.2 Z"
+                                      Stroke="{StaticResource EmeraldBrush}"
+                                      StrokeThickness="1.9"
+                                      Fill="#2210B981"
+                                      StrokeLineJoin="Round" />
+                                <Path Data="M8.5,12.2 L11,14.7 L16,9.5"
+                                      Stroke="{StaticResource EmeraldLightBrush}"
+                                      StrokeThickness="2.2"
+                                      StrokeStartLineCap="Round"
+                                      StrokeEndLineCap="Round"
+                                      StrokeLineJoin="Round" />
+                            </Canvas>
+                        </Viewbox>
+                    </Border>
+
+                    <TextBlock Text="{Binding Loc[HeroTitle]}"
+                               FontSize="22"
+                               FontWeight="Bold"
+                               Foreground="{StaticResource TextPrimaryBrush}"
+                               TextAlignment="Center"
+                               TextWrapping="Wrap" />
+
+                    <TextBlock Text="{Binding Loc[HeroBody]}"
+                               FontSize="14"
+                               Foreground="{StaticResource TextSecondaryBrush}"
+                               TextAlignment="Center"
+                               TextWrapping="Wrap"
+                               LineHeight="22"
+                               Margin="0,10,0,26" />
+
+                    <Button Content="{Binding Loc[ScanButton]}"
+                            Command="{Binding ScanCommand}"
+                            Style="{StaticResource PrimarySkyButtonStyle}"
+                            HorizontalAlignment="Center"
+                            MinWidth="220" />
+                </StackPanel>
+            </Border>
+
+            <!-- VIEW 2: Scanning Progress Card -->
+            <Border Style="{StaticResource SurfaceCardStyle}"
+                    Padding="36,34"
+                    VerticalAlignment="Center"
+                    Visibility="{Binding IsScanning, Converter={StaticResource BoolToVisibility}}">
+                <StackPanel MaxWidth="520" HorizontalAlignment="Stretch">
+                    <Grid Margin="0,0,0,12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <TextBlock Grid.Column="0"
+                                   Text="{Binding ProgressStatusText}"
+                                   FontSize="16"
+                                   FontWeight="Bold"
+                                   Foreground="{StaticResource TextPrimaryBrush}"
+                                   TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center" />
+
+                        <TextBlock Grid.Column="1"
+                                   Text="{Binding ProgressPercentText}"
+                                   FlowDirection="LeftToRight"
+                                   FontSize="15"
+                                   FontWeight="Bold"
+                                   Foreground="{StaticResource SkyLightBrush}"
+                                   VerticalAlignment="Center"
+                                   Margin="12,0,0,0" />
+                    </Grid>
+
+                    <ProgressBar Minimum="0"
+                                 Maximum="100"
+                                 Value="{Binding ProgressPercent, Mode=OneWay}"
+                                 Style="{StaticResource RoundedProgressBarStyle}"
+                                 Height="12"
+                                 Margin="0,0,0,20" />
+
+                    <Border Background="{StaticResource SurfaceDeepBrush}"
+                            BorderBrush="{StaticResource BorderSubtleBrush}"
+                            BorderThickness="1"
+                            CornerRadius="10"
+                            Padding="16,12"
+                            Margin="0,0,0,22">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <TextBlock Grid.Column="0"
+                                       Text="{Binding Loc[DiscoveredTotalLabel]}"
+                                       FontSize="13.5"
+                                       Foreground="{StaticResource TextSecondaryBrush}"
+                                       VerticalAlignment="Center" />
+
+                            <TextBlock Grid.Column="1"
+                                       Text="{Binding DiscoveredTotalText}"
+                                       FlowDirection="LeftToRight"
+                                       FontSize="18"
+                                       FontWeight="Bold"
+                                       Foreground="{StaticResource EmeraldLightBrush}"
+                                       VerticalAlignment="Center" />
+                        </Grid>
+                    </Border>
+
+                    <Button Content="{Binding Loc[CancelButton]}"
+                            Command="{Binding CancelCommand}"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            HorizontalAlignment="Center"
+                            MinWidth="140" />
+                </StackPanel>
+            </Border>
+
+            <!-- VIEW 3: Review Category Checklist -->
+            <Grid Visibility="{Binding IsReview, Converter={StaticResource BoolToVisibility}}">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <!-- Discovered Summary Strip -->
+                <Grid Grid.Row="0" Margin="2,0,2,10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding Loc[DiscoveredTotalLabel]}"
+                                   FontSize="13"
+                                   FontWeight="SemiBold"
+                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                   VerticalAlignment="Center"
+                                   Margin="0,0,8,0" />
+                        <Border Background="{StaticResource SkyTintBrush}"
+                                BorderBrush="{StaticResource SkyBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="7"
+                                Padding="10,3">
+                            <TextBlock Text="{Binding DiscoveredTotalText}"
+                                       FlowDirection="LeftToRight"
+                                       FontSize="13"
+                                       FontWeight="Bold"
+                                       Foreground="{StaticResource SkyLightBrush}" />
+                        </Border>
+                    </StackPanel>
+                </Grid>
+
+                <!-- Scrollable Category Cards -->
+                <ScrollViewer Grid.Row="1"
+                              VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled"
+                              Padding="0,0,4,0">
+                    <ItemsControl ItemsSource="{Binding Categories}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Style="{StaticResource CategoryCardStyle}">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <!-- Selection Checkbox -->
+                                        <CheckBox Grid.Column="0"
+                                                  IsChecked="{Binding IsSelected, Mode=TwoWay}"
+                                                  IsEnabled="{Binding IsSelectable}"
+                                                  Style="{StaticResource CategoryCheckBoxStyle}"
+                                                  Margin="0,0,14,0" />
+
+                                        <!-- Title, Badge, Description, Optional Recycle Bin Info -->
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,14,0">
+                                            <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding Title}"
+                                                           FontSize="14.5"
+                                                           FontWeight="Bold"
+                                                           Foreground="{StaticResource TextPrimaryBrush}"
+                                                           VerticalAlignment="Center"
+                                                           Margin="0,0,10,0" />
+                                                <Border Style="{StaticResource StatusBadgeBorderStyle}" Margin="0,1,0,1">
+                                                    <TextBlock Text="{Binding StatusBadgeText}"
+                                                               Style="{StaticResource StatusBadgeTextStyle}" />
+                                                </Border>
+                                            </WrapPanel>
+
+                                            <TextBlock Text="{Binding Description}"
+                                                       FontSize="12.5"
+                                                       Foreground="{StaticResource TextSecondaryBrush}"
+                                                       TextWrapping="Wrap"
+                                                       LineHeight="18"
+                                                       Margin="0,5,0,0" />
+
+                                            <TextBlock Text="{Binding RecycleBinSubtitle}"
+                                                       FontSize="12"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{StaticResource SkyLightBrush}"
+                                                       Margin="0,4,0,0"
+                                                       Visibility="{Binding HasRecycleBinSubtitle, Converter={StaticResource BoolToVisibility}}" />
+                                        </StackPanel>
+
+                                        <!-- Reclaimable Size Pill (Pinned LTR) -->
+                                        <Border Grid.Column="2"
+                                                Background="{StaticResource SurfaceDeepBrush}"
+                                                BorderBrush="{StaticResource BorderSubtleBrush}"
+                                                BorderThickness="1"
+                                                CornerRadius="8"
+                                                Padding="12,6"
+                                                VerticalAlignment="Center"
+                                                MinWidth="86">
+                                            <TextBlock Text="{Binding SizeText}"
+                                                       FlowDirection="LeftToRight"
+                                                       HorizontalAlignment="Center"
+                                                       FontSize="13.5"
+                                                       FontWeight="Bold"
+                                                       Foreground="{StaticResource TextPrimaryBrush}" />
+                                        </Border>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+            </Grid>
+
+            <!-- VIEW 4: Cleaning Progress Card -->
+            <Border Style="{StaticResource SurfaceCardStyle}"
+                    Padding="36,34"
+                    VerticalAlignment="Center"
+                    Visibility="{Binding IsCleaning, Converter={StaticResource BoolToVisibility}}">
+                <StackPanel MaxWidth="520" HorizontalAlignment="Stretch">
+                    <Grid Margin="0,0,0,12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <TextBlock Grid.Column="0"
+                                   Text="{Binding ProgressStatusText}"
+                                   FontSize="16"
+                                   FontWeight="Bold"
+                                   Foreground="{StaticResource TextPrimaryBrush}"
+                                   TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center" />
+
+                        <TextBlock Grid.Column="1"
+                                   Text="{Binding ProgressPercentText}"
+                                   FlowDirection="LeftToRight"
+                                   FontSize="15"
+                                   FontWeight="Bold"
+                                   Foreground="{StaticResource EmeraldLightBrush}"
+                                   VerticalAlignment="Center"
+                                   Margin="12,0,0,0" />
+                    </Grid>
+
+                    <ProgressBar Minimum="0"
+                                 Maximum="100"
+                                 Value="{Binding ProgressPercent, Mode=OneWay}"
+                                 Foreground="{StaticResource EmeraldBrush}"
+                                 Style="{StaticResource RoundedProgressBarStyle}"
+                                 Height="12"
+                                 Margin="0,0,0,20" />
+
+                    <Border Background="{StaticResource EmeraldTintBrush}"
+                            BorderBrush="{StaticResource EmeraldBorderBrush}"
+                            BorderThickness="1"
+                            CornerRadius="10"
+                            Padding="16,12"
+                            Margin="0,0,0,22">
+                        <TextBlock Text="{Binding CleaningFreedSoFarText}"
+                                   FlowDirection="LeftToRight"
+                                   HorizontalAlignment="Center"
+                                   FontSize="20"
+                                   FontWeight="Bold"
+                                   Foreground="{StaticResource EmeraldLightBrush}" />
+                    </Border>
+
+                    <Button Content="{Binding Loc[CancelButton]}"
+                            Command="{Binding CancelCommand}"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            HorizontalAlignment="Center"
+                            MinWidth="140" />
+                </StackPanel>
+            </Border>
+
+            <!-- VIEW 5: Celebratory Summary Result Card -->
+            <Border Background="{StaticResource SurfaceCardBrush}"
+                    BorderBrush="{StaticResource EmeraldBorderBrush}"
+                    BorderThickness="1.5"
+                    CornerRadius="16"
+                    Padding="34,28"
+                    VerticalAlignment="Center"
+                    Visibility="{Binding IsSummary, Converter={StaticResource BoolToVisibility}}">
+                <StackPanel HorizontalAlignment="Center" MaxWidth="580">
+                    <!-- Success Checkmark Emblem -->
+                    <Border Width="64"
+                            Height="64"
+                            CornerRadius="32"
+                            Background="{StaticResource EmeraldBrush}"
+                            HorizontalAlignment="Center"
+                            Margin="0,0,0,16">
+                        <Viewbox Width="32" Height="32">
+                            <Canvas Width="24" Height="24">
+                                <Path Data="M5,12.5 L10,17.5 L19,7.5"
+                                      Stroke="{StaticResource TextOnAccentBrush}"
+                                      StrokeThickness="2.8"
+                                      StrokeStartLineCap="Round"
+                                      StrokeEndLineCap="Round"
+                                      StrokeLineJoin="Round" />
+                            </Canvas>
+                        </Viewbox>
+                    </Border>
+
+                    <TextBlock Text="{Binding Loc[SummaryTitle]}"
+                               FontSize="17"
+                               FontWeight="SemiBold"
+                               Foreground="{StaticResource TextSecondaryBrush}"
+                               TextAlignment="Center" />
+
+                    <TextBlock Text="{Binding SummaryFreedHeadline}"
+                               FontSize="25"
+                               FontWeight="Bold"
+                               Foreground="{StaticResource EmeraldLightBrush}"
+                               TextAlignment="Center"
+                               TextWrapping="Wrap"
+                               Margin="0,6,0,8" />
+
+                    <TextBlock Text="{Binding SummaryFreeNowText}"
+                               FontSize="15"
+                               FontWeight="SemiBold"
+                               Foreground="{StaticResource TextPrimaryBrush}"
+                               TextAlignment="Center"
+                               TextWrapping="Wrap" />
+
+                    <TextBlock Text="{Binding SummaryDetailsText}"
+                               FontSize="13"
+                               Foreground="{StaticResource TextSecondaryBrush}"
+                               TextAlignment="Center"
+                               TextWrapping="Wrap"
+                               Margin="0,6,0,18" />
+
+                    <!-- USB Audit Log Status Box -->
+                    <Border Background="{StaticResource SurfaceDeepBrush}"
+                            BorderBrush="{StaticResource BorderSubtleBrush}"
+                            BorderThickness="1"
+                            CornerRadius="10"
+                            Padding="14,10"
+                            Margin="0,0,0,22">
+                        <StackPanel>
+                            <TextBlock Text="{Binding SummaryAuditStatusText}"
+                                       FontSize="12.5"
+                                       FontWeight="SemiBold"
+                                       Foreground="{StaticResource TextSecondaryBrush}"
+                                       TextWrapping="Wrap"
+                                       TextAlignment="Center" />
+                            <TextBox Text="{Binding SummaryAuditPath, Mode=OneWay}"
+                                     FlowDirection="LeftToRight"
+                                     IsReadOnly="True"
+                                     Background="Transparent"
+                                     BorderThickness="0"
+                                     Foreground="{StaticResource SkyLightBrush}"
+                                     FontFamily="Consolas, Segoe UI"
+                                     FontSize="12"
+                                     TextWrapping="Wrap"
+                                     HorizontalContentAlignment="Center"
+                                     Margin="0,4,0,0"
+                                     Visibility="{Binding HasAuditPath, Converter={StaticResource BoolToVisibility}}" />
+                        </StackPanel>
+                    </Border>
+
+                    <Button Content="{Binding Loc[ScanAgainButton]}"
+                            Command="{Binding ScanCommand}"
+                            Style="{StaticResource PrimarySkyButtonStyle}"
+                            HorizontalAlignment="Center"
+                            MinWidth="200" />
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <!-- Row 5: Sticky Bottom Action Bar (Review Step) -->
+        <Border Grid.Row="5"
+                Background="{StaticResource SurfaceCardBrush}"
+                BorderBrush="{StaticResource BorderSubtleBrush}"
+                BorderThickness="0,1,0,0"
+                Padding="22,14"
+                Visibility="{Binding IsReview, Converter={StaticResource BoolToVisibility}}">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding Loc[SelectedTotalLabel]}"
+                                   FontSize="13.5"
+                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                   VerticalAlignment="Center"
+                                   Margin="0,0,10,0" />
+                        <TextBlock Text="{Binding SelectedTotalText}"
+                                   FlowDirection="LeftToRight"
+                                   FontSize="19"
+                                   FontWeight="Bold"
+                                   Foreground="{StaticResource EmeraldLightBrush}"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
+
+                    <TextBlock Text="{Binding Loc[NothingSelectedHint]}"
+                               FontSize="12"
+                               Foreground="{StaticResource AmberLightBrush}"
+                               Margin="0,3,0,0"
+                               Visibility="{Binding ShowNothingSelectedHint, Converter={StaticResource BoolToVisibility}}" />
+                </StackPanel>
+
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Content="{Binding Loc[RescanButton]}"
+                            Command="{Binding ScanCommand}"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            Margin="0,0,10,0" />
+                    <Button Content="{Binding Loc[CleanNowButton]}"
+                            Command="{Binding CleanCommand}"
+                            Style="{StaticResource PrimaryEmeraldButtonStyle}"
+                            MinWidth="156" />
+                </StackPanel>
+            </Grid>
+        </Border>
+    </Grid>
+</Window>
