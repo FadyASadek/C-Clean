@@ -172,13 +172,21 @@ public sealed class SnapshotStore
     private SqliteConnection OpenInitializedConnection()
     {
         SqliteConnection connection = new(_connectionString);
-        connection.Open();
+        try
+        {
+            connection.Open();
 
-        using SqliteCommand schemaCommand = connection.CreateCommand();
-        schemaCommand.CommandText = SchemaSql;
-        schemaCommand.ExecuteNonQuery();
+            using SqliteCommand schemaCommand = connection.CreateCommand();
+            schemaCommand.CommandText = SchemaSql;
+            schemaCommand.ExecuteNonQuery();
 
-        return connection;
+            return connection;
+        }
+        catch
+        {
+            connection.Dispose();
+            throw;
+        }
     }
 
     private static long InsertSnapshotHeader(

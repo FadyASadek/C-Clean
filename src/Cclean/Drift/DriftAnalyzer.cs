@@ -20,7 +20,13 @@ public sealed class DriftAnalyzer
         }
 
         SnapshotRecord latest = snapshots[0];
-        SnapshotRecord? baseline = SelectBaselineSnapshot(snapshots, sinceExpression);
+        List<SnapshotRecord> scopeSnapshots = snapshots
+            .Where(snapshot =>
+                string.Equals(snapshot.MachineName, latest.MachineName, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(snapshot.RootPath, latest.RootPath, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        SnapshotRecord? baseline = SelectBaselineSnapshot(scopeSnapshots, sinceExpression);
         IReadOnlyList<FolderStatRecord> latestEntries = store.GetFolderEntries(latest.Id);
 
         if (baseline is null)
@@ -204,18 +210,25 @@ public sealed class DriftAnalyzer
             return null;
         }
 
+        int clampedDays = Math.Clamp(days, 1, 36500);
         SnapshotRecord latest = snapshotsDescending[0];
-        DateTime cutoffUtc = latest.CapturedAtUtc.AddDays(-days);
+        DateTime cutoffUtc = latest.CapturedAtUtc.AddDays(-clampedDays);
 
-        for (int index = 1; index < snapshotsDescending.Count; index++)
+        List<SnapshotRecord> candidatesByTime = snapshotsDescending
+            .Skip(1)
+            .OrderByDescending(snapshot => snapshot.CapturedAtUtc)
+            .ThenByDescending(snapshot => snapshot.Id)
+            .ToList();
+
+        foreach (SnapshotRecord candidate in candidatesByTime)
         {
-            if (snapshotsDescending[index].CapturedAtUtc <= cutoffUtc)
+            if (candidate.CapturedAtUtc <= cutoffUtc)
             {
-                return snapshotsDescending[index];
+                return candidate;
             }
         }
 
-        return snapshotsDescending[^1];
+        return candidatesByTime[^1];
     }
 
     private static DriftReport BuildSingleSnapshotReport(
@@ -307,13 +320,8 @@ public sealed class DriftAnalyzer
         SnapshotComparisonPair comparison,
         ResolvedConfig config)
     {
-        Dictionary<string, FolderStatRecord> latestMap = comparison.LatestEntries.ToDictionary(
-            entry => entry.Path,
-            StringComparer.OrdinalIgnoreCase);
-
-        Dictionary<string, FolderStatRecord> baselineMap = comparison.BaselineEntries.ToDictionary(
-            entry => entry.Path,
-            StringComparer.OrdinalIgnoreCase);
+        Dictionary<string, FolderStatRecord> latestMap = BuildFolderStatLookup(comparison.LatestEntries);
+        Dictionary<string, FolderStatRecord> baselineMap = BuildFolderStatLookup(comparison.BaselineEntries);
 
         HashSet<string> allPaths = new(latestMap.Keys, StringComparer.OrdinalIgnoreCase);
         allPaths.UnionWith(baselineMap.Keys);
@@ -332,6 +340,29 @@ public sealed class DriftAnalyzer
         }
 
         return deltas;
+    }
+
+    private static Dictionary<string, FolderStatRecord> BuildFolderStatLookup(IReadOnlyList<FolderStatRecord> entries)
+    {
+        Dictionary<string, FolderStatRecord> lookup = new(StringComparer.OrdinalIgnoreCase);
+        foreach (FolderStatRecord entry in entries)
+        {
+            if (lookup.TryGetValue(entry.Path, out FolderStatRecord? existing))
+            {
+                lookup[entry.Path] = existing with
+                {
+                    SizeBytes = existing.SizeBytes + entry.SizeBytes,
+                    FileCount = existing.FileCount + entry.FileCount,
+                    DirCount = existing.DirCount + entry.DirCount
+                };
+            }
+            else
+            {
+                lookup[entry.Path] = entry;
+            }
+        }
+
+        return lookup;
     }
 
     private static FolderDeltaEntry? TryBuildChangedFolderDelta(

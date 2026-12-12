@@ -35,7 +35,7 @@ public sealed class WizTreeCsvImporter
 
     public ScanOutcome ImportFromReader(TextReader reader, WizTreeImportRequest request)
     {
-        string normalizedRoot = PathNormalization.TrimTrailingSeparatorUnlessDriveRoot(request.RootPath);
+        string normalizedRoot = NormalizeImportRoot(request.RootPath);
         HashSet<string> alwaysTrackPaths = FilesystemScanner.BuildTrackedKnownRootAncestors(
             normalizedRoot,
             request.KnownScanRoots);
@@ -234,11 +234,22 @@ public sealed class WizTreeCsvImporter
             {
                 bytes += entry.SizeBytes;
                 files += entry.FileCount;
-                dirs += entry.DirCount;
+                dirs += entry.DirCount + 1;
             }
         }
 
         return (bytes, files, dirs);
+    }
+
+    private static string NormalizeImportRoot(string rawRoot)
+    {
+        string trimmed = rawRoot.Trim().Replace('/', '\\');
+        if (trimmed.Length == 2 && char.IsAsciiLetter(trimmed[0]) && trimmed[1] == ':')
+        {
+            return PathNormalization.NormalizeDriveRoot(trimmed);
+        }
+
+        return PathNormalization.TrimTrailingSeparatorUnlessDriveRoot(Path.GetFullPath(trimmed));
     }
 
     public static IReadOnlyList<string> ParseCsvFields(string csvLine)

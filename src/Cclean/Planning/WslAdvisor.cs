@@ -80,38 +80,80 @@ public sealed class WslAdvisor
 
     public static WslConfigInspection ParseWslConfigContent(string configPath, string rawContent)
     {
-        string? networkingMode = null;
-        bool? dnsTunneling = null;
+        WslConfigParseState parseState = new();
 
-        foreach (string rawLine in rawContent.Split('\n'))
+        foreach (string rawLine in rawContent.TrimStart('\uFEFF').Split('\n'))
         {
             string line = rawLine.Trim();
-            if (line.Length == 0 || line.StartsWith('#') || line.StartsWith(';') || line.StartsWith('['))
+            if (line.Length == 0 || line.StartsWith('#') || line.StartsWith(';'))
             {
                 continue;
             }
 
-            int equalsIndex = line.IndexOf('=');
-            if (equalsIndex <= 0)
+            if (TryParseSectionHeader(line, out string parsedSection))
             {
+                parseState.ActiveSection = parsedSection;
                 continue;
             }
 
-            string settingKey = line[..equalsIndex].Trim();
-            string settingValue = StripInlineComment(line[(equalsIndex + 1)..]);
+            if (TryParseSettingPair(line, out string settingKey, out string settingValue))
+            {
+                parseState.RecordSetting(settingKey, settingValue);
+            }
+        }
+
+        return parseState.ToInspection(configPath);
+    }
+
+    private sealed class WslConfigParseState
+    {
+        private string? _wsl2NetworkingMode;
+        private bool? _wsl2DnsTunneling;
+        private string? _experimentalNetworkingMode;
+        private bool? _experimentalDnsTunneling;
+
+        public string ActiveSection { get; set; } = string.Empty;
+
+        public void RecordSetting(string settingKey, string settingValue)
+        {
+            bool isWsl2 = string.Equals(ActiveSection, "wsl2", StringComparison.OrdinalIgnoreCase);
+            bool isExperimental = string.Equals(ActiveSection, "experimental", StringComparison.OrdinalIgnoreCase);
+            if (!isWsl2 && !isExperimental)
+            {
+                return;
+            }
 
             if (string.Equals(settingKey, "networkingMode", StringComparison.OrdinalIgnoreCase))
             {
-                networkingMode = settingValue;
+                if (isWsl2)
+                {
+                    _wsl2NetworkingMode = settingValue;
+                }
+                else
+                {
+                    _experimentalNetworkingMode = settingValue;
+                }
             }
             else if (string.Equals(settingKey, "dnsTunneling", StringComparison.OrdinalIgnoreCase)
                 && bool.TryParse(settingValue, out bool parsedFlag))
             {
-                dnsTunneling = parsedFlag;
+                if (isWsl2)
+                {
+                    _wsl2DnsTunneling = parsedFlag;
+                }
+                else
+                {
+                    _experimentalDnsTunneling = parsedFlag;
+                }
             }
         }
 
-        return new WslConfigInspection(true, configPath, networkingMode, dnsTunneling);
+        public WslConfigInspection ToInspection(string configPath) =>
+            new(
+                ConfigExists: true,
+                configPath,
+                _wsl2NetworkingMode ?? _experimentalNetworkingMode,
+                _wsl2DnsTunneling ?? _experimentalDnsTunneling);
     }
 
     private IReadOnlyList<string> DetectActiveWslOrDockerProcesses()
@@ -187,10 +229,30 @@ public sealed class WslAdvisor
 
     private void TryAddVhdxMeasurement(string vhdxPath, List<VhdxMeasurement> measurements)
     {
+        if (HasReparseOrCloudAncestor(vhdxPath))
+        {
+            return;
+        }
+
         if (_fileSystem.TryGetFileMetadata(vhdxPath, out long sizeBytes, out _))
         {
             measurements.Add(new VhdxMeasurement(vhdxPath, sizeBytes));
         }
+    }
+
+    private bool HasReparseOrCloudAncestor(string path)
+    {
+        foreach (string ancestor in PathNormalization.GetAncestorDirectoriesBelowDriveRoot(path))
+        {
+            if (!_fileSystem.TryGetRawAttributes(ancestor, out int ancestorAttrs)
+                || FileAttributeFlags.IsReparsePoint(ancestorAttrs)
+                || FileAttributeFlags.IsCloudPlaceholder(ancestorAttrs))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static List<string> BuildNetworkingWarnings(
@@ -286,6 +348,52 @@ public sealed class WslAdvisor
             EstimatedBytes = totalVhdxBytes,
             SuggestedCommand = "wsl --shutdown"
         };
+    }
+
+    private static bool TryParseSectionHeader(string trimmedLine, out string sectionName)
+    {
+        if (!trimmedLine.StartsWith('['))
+        {
+            sectionName = string.Empty;
+            return false;
+        }
+
+        string uncommented = StripInlineComment(trimmedLine);
+        int closingBracket = uncommented.IndexOf(']');
+        if (closingBracket <= 1)
+        {
+            sectionName = string.Empty;
+            return false;
+        }
+
+        sectionName = uncommented[1..closingBracket].Trim();
+        return sectionName.Length > 0;
+    }
+
+    private static bool TryParseSettingPair(string trimmedLine, out string settingKey, out string settingValue)
+    {
+        int equalsIndex = trimmedLine.IndexOf('=');
+        if (equalsIndex <= 0)
+        {
+            settingKey = string.Empty;
+            settingValue = string.Empty;
+            return false;
+        }
+
+        settingKey = trimmedLine[..equalsIndex].Trim();
+        settingValue = UnquoteSettingValue(StripInlineComment(trimmedLine[(equalsIndex + 1)..]));
+        return settingKey.Length > 0;
+    }
+
+    private static string UnquoteSettingValue(string value)
+    {
+        if (value.Length >= 2
+            && ((value[0] == '"' && value[^1] == '"') || (value[0] == '\'' && value[^1] == '\'')))
+        {
+            return value[1..^1].Trim();
+        }
+
+        return value;
     }
 
     private static string StripInlineComment(string rawSettingValue)

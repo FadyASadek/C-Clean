@@ -67,13 +67,18 @@ public sealed class FilesystemScanner
             throw new DirectoryNotFoundException($"Scan root does not exist: {canonicalRoot}");
         }
 
-        if (FileAttributeFlags.IsCloudPlaceholder(rootAttributes))
+        if (!FileAttributeFlags.IsDirectory(rootAttributes))
+        {
+            throw new DirectoryNotFoundException($"Scan root is not a directory: {canonicalRoot}");
+        }
+
+        if (FileAttributeFlags.IsCloudPlaceholder(rootAttributes) || HasCloudAncestor(canonicalRoot))
         {
             TraversalCounters cloudCounters = new() { SkippedCloudCount = 1 };
             return CreateEmptyOutcome(canonicalRoot, request, capturedAtUtc, cloudCounters);
         }
 
-        if (FileAttributeFlags.IsReparsePoint(rootAttributes) || HasReparseAncestor(canonicalRoot))
+        if (FileAttributeFlags.IsReparsePoint(rootAttributes) || HasReparseOrUnreadableAncestor(canonicalRoot))
         {
             TraversalCounters reparseCounters = new() { SkippedReparseCount = 1 };
             return CreateEmptyOutcome(canonicalRoot, request, capturedAtUtc, reparseCounters);
@@ -82,12 +87,26 @@ public sealed class FilesystemScanner
         return null;
     }
 
-    private bool HasReparseAncestor(string canonicalPath)
+    private bool HasCloudAncestor(string canonicalPath)
     {
         foreach (string ancestor in PathNormalization.GetAncestorDirectoriesBelowDriveRoot(canonicalPath))
         {
             if (_fileSystem.TryGetRawAttributes(ancestor, out int ancestorAttributes)
-                && FileAttributeFlags.IsReparsePoint(ancestorAttributes))
+                && FileAttributeFlags.IsCloudPlaceholder(ancestorAttributes))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private bool HasReparseOrUnreadableAncestor(string canonicalPath)
+    {
+        foreach (string ancestor in PathNormalization.GetAncestorDirectoriesBelowDriveRoot(canonicalPath))
+        {
+            if (!_fileSystem.TryGetRawAttributes(ancestor, out int ancestorAttributes)
+                || FileAttributeFlags.IsReparsePoint(ancestorAttributes))
             {
                 return true;
             }
@@ -210,15 +229,15 @@ public sealed class FilesystemScanner
         Stack<DirectoryScanFrame> traversalStack,
         TraversalCounters counters)
     {
-        if (FileAttributeFlags.IsReparsePoint(entry.RawAttributes))
-        {
-            counters.SkippedReparseCount++;
-            return;
-        }
-
         if (FileAttributeFlags.IsCloudPlaceholder(entry.RawAttributes))
         {
             counters.SkippedCloudCount++;
+            return;
+        }
+
+        if (FileAttributeFlags.IsReparsePoint(entry.RawAttributes))
+        {
+            counters.SkippedReparseCount++;
             return;
         }
 
