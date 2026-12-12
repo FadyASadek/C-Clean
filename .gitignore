@@ -13,3 +13,5 @@ TestResults/
 plan.json
 drift.md
 audit-*.json
+dist/
+C-Clean-Data/

@@ -14,6 +14,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\src\Cclean\Cclean.csproj" />
+    <ProjectReference Include="..\..\src\Cclean.Core\Cclean.Core.csproj" />
+    <ProjectReference Include="..\..\src\Cclean.Cli\Cclean.Cli.csproj" />
   </ItemGroup>
 </Project>
