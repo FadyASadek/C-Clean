@@ -1,0 +1,173 @@
+{
+  "schemaVersion": 1,
+  "targetDrive": "C:\\",
+  "scanDepth": 4,
+  "machines": {
+    "FADYASHRAF": {
+      "profileName": "PC",
+      "devCacheRoot": "E:\\DevCache"
+    },
+    "LAPTOP": {
+      "profileName": "Laptop",
+      "devCacheRoot": "D:\\DevCache"
+    }
+  },
+  "defaultMachine": {
+    "profileName": "Default",
+    "devCacheRoot": "D:\\DevCache"
+  },
+  "knownScanRoots": [
+    "%LOCALAPPDATA%\\Temp",
+    "%LOCALAPPDATA%\\Claude-Data",
+    "%LOCALAPPDATA%\\Claude",
+    "%LOCALAPPDATA%\\CrashDumps",
+    "%LOCALAPPDATA%\\Docker",
+    "%LOCALAPPDATA%\\npm-cache",
+    "%LOCALAPPDATA%\\pnpm",
+    "%USERPROFILE%\\.gemini\\antigravity-cli",
+    "%USERPROFILE%\\.nuget"
+  ],
+  "activeDevProcesses": [
+    "devenv",
+    "Code",
+    "rider64",
+    "dotnet",
+    "node"
+  ],
+  "ageDeleteRules": [
+    {
+      "id": "vs-installer-temp-dirs",
+      "tier": "safe",
+      "root": "%LOCALAPPDATA%\\Temp",
+      "targetKind": "Directory",
+      "nameRegex": "^[a-z0-9]{8}\\.[a-z0-9]{3}$",
+      "requiredChildFile": "vs_installer.exe",
+      "minAgeHours": 6
+    },
+    {
+      "id": "empty-temp-dirs",
+      "tier": "safe",
+      "root": "%LOCALAPPDATA%\\Temp",
+      "targetKind": "Directory",
+      "emptyOnly": true,
+      "minAgeHours": 24
+    },
+    {
+      "id": "wsl-crash-dumps-subdir",
+      "tier": "safe",
+      "root": "%LOCALAPPDATA%\\Temp\\wsl-crashes",
+      "targetKind": "File",
+      "globPattern": "wsl-crash-*.dmp",
+      "minAgeHours": 24
+    },
+    {
+      "id": "wsl-crash-dumps-root",
+      "tier": "safe",
+      "root": "%LOCALAPPDATA%\\Temp",
+      "targetKind": "File",
+      "globPattern": "wsl-crash-*.dmp",
+      "minAgeHours": 24
+    },
+    {
+      "id": "stale-temp-files",
+      "tier": "safe",
+      "root": "%LOCALAPPDATA%\\Temp",
+      "targetKind": "File",
+      "globPatterns": [
+        "*.tmp",
+        "*.dmp",
+        "*.log"
+      ],
+      "minAgeHours": 48
+    },
+    {
+      "id": "local-crash-dumps",
+      "tier": "safe",
+      "root": "%LOCALAPPDATA%\\CrashDumps",
+      "targetKind": "File",
+      "globPattern": "*.dmp",
+      "minAgeHours": 72
+    }
+  ],
+  "toolCommandRules": [
+    {
+      "id": "nuget-http-cache",
+      "tier": "dev",
+      "executable": "dotnet",
+      "arguments": "nuget locals http-cache --clear",
+      "blockedByProcesses": [
+        "devenv",
+        "rider64",
+        "dotnet"
+      ],
+      "coveredPaths": [
+        "%LOCALAPPDATA%\\NuGet\\v3-cache",
+        "%USERPROFILE%\\.nuget"
+      ]
+    },
+    {
+      "id": "npm-cache-verify",
+      "tier": "dev",
+      "executable": "npm",
+      "arguments": "cache verify",
+      "blockedByProcesses": [
+        "Code",
+        "node"
+      ],
+      "coveredPaths": [
+        "%LOCALAPPDATA%\\npm-cache"
+      ]
+    },
+    {
+      "id": "pnpm-store-prune",
+      "tier": "dev",
+      "executable": "pnpm",
+      "arguments": "store prune",
+      "blockedByProcesses": [
+        "Code",
+        "node"
+      ],
+      "coveredPaths": [
+        "%LOCALAPPDATA%\\pnpm"
+      ]
+    },
+    {
+      "id": "docker-builder-prune",
+      "tier": "dev",
+      "executable": "docker",
+      "arguments": "builder prune --filter until=168h --force",
+      "blockedByProcesses": [
+        "devenv",
+        "Code",
+        "rider64",
+        "dotnet",
+        "node"
+      ],
+      "coveredPaths": [
+        "%LOCALAPPDATA%\\Docker"
+      ]
+    }
+  ],
+  "reportOnlyRules": [
+    {
+      "id": "windows-winsxs",
+      "path": "%WINDIR%\\WinSxS",
+      "reason": "Windows component store; managed exclusively by Windows servicing."
+    },
+    {
+      "id": "windows-installer",
+      "path": "%WINDIR%\\Installer",
+      "reason": "Windows Installer MSI/MSP cache; required for repair and uninstall."
+    },
+    {
+      "id": "claude-data",
+      "path": "%LOCALAPPDATA%\\Claude-Data",
+      "reason": "Claude application state; permanently protected from automated cleanup."
+    },
+    {
+      "id": "antigravity-cli",
+      "path": "%USERPROFILE%\\.gemini\\antigravity-cli",
+      "reason": "Antigravity CLI workspace data; permanently protected from automated cleanup."
+    }
+  ]
+}
