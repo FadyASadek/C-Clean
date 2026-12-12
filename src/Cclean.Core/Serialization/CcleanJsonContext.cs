@@ -2,6 +2,7 @@ using System.Text.Json.Serialization;
 using Cclean.Config;
 using Cclean.Execution;
 using Cclean.Planning;
+using Cclean.Portable;
 
 namespace Cclean.Serialization;
 
@@ -13,6 +14,8 @@ namespace Cclean.Serialization;
 [JsonSerializable(typeof(RawCcleanConfig))]
 [JsonSerializable(typeof(CleanupPlan))]
 [JsonSerializable(typeof(ApplyAuditReport))]
+[JsonSerializable(typeof(PortableSettings))]
+[JsonSerializable(typeof(PortableCleanAuditReport))]
 public sealed partial class CcleanJsonContext : JsonSerializerContext
 {
 }

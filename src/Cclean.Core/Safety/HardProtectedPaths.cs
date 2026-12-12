@@ -2,6 +2,8 @@ namespace Cclean.Safety;
 
 public static class HardProtectedPaths
 {
+    private const string WhatsAppPackageSegmentPrefix = "5319275A.WhatsAppDesktop";
+
     private static readonly HashSet<string> ProtectedWindowsSubdirectories = new(StringComparer.OrdinalIgnoreCase)
     {
         "WinSxS",
@@ -34,6 +36,81 @@ public static class HardProtectedPaths
         "Windows"
     };
 
+    private static readonly HashSet<string> ProtectedUserFolders = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Downloads",
+        "Desktop",
+        "Documents",
+        "Pictures",
+        "Videos",
+        "Music",
+        "Saved Games",
+        "Favorites",
+        "Contacts"
+    };
+
+    private static readonly HashSet<string> ProtectedApplicationSegments = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Claude-Data",
+        "Telegram Desktop",
+        "WhatsApp"
+    };
+
+    private static readonly HashSet<string> ProtectedBrowserDataSegments = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Cookies",
+        "Cookies-journal",
+        "Login Data",
+        "Login Data For Account",
+        "Login Data-journal",
+        "Web Data",
+        "Web Data-journal",
+        "History",
+        "History-journal",
+        "Bookmarks",
+        "Bookmarks.bak",
+        "Favicons",
+        "Favicons-journal",
+        "Local Storage",
+        "Session Storage",
+        "IndexedDB",
+        "Preferences",
+        "Secure Preferences",
+        "Extensions",
+        "Extension State",
+        "Local Extension Settings",
+        "Sync Extension Settings",
+        "Sessions",
+        "key4.db",
+        "logins.json",
+        "cookies.sqlite",
+        "cookies.sqlite-wal",
+        "cookies.sqlite-shm",
+        "places.sqlite",
+        "places.sqlite-wal",
+        "places.sqlite-shm",
+        "formhistory.sqlite",
+        "cert9.db"
+    };
+
+    private static readonly HashSet<string> ChromiumBrowserSegments = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Chrome",
+        "Edge",
+        "Brave-Browser"
+    };
+
+    private static readonly HashSet<string> ChromiumDisposableCacheSegments = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Code Cache",
+        "GPUCache",
+        "DawnCache",
+        "DawnGraphiteCache",
+        "DawnWebGPUCache",
+        "GrShaderCache",
+        "ShaderCache"
+    };
+
     public static IReadOnlySet<string> StandardWindowsRootDirectoryNames => StandardWindowsRoots;
 
     public static bool IsHardProtected(string normalizedPath, SafetyPolicy policy)
@@ -47,20 +124,19 @@ public static class HardProtectedPaths
         string[] segments = PathNormalization.GetPathSegmentsBelowDriveRoot(trimmedPath)
             .Select(NormalizeWin32Segment)
             .ToArray();
-        if (segments.Length == 0)
-        {
-            return true;
-        }
-
-        if (IsProtectedWindowsOrProgramFilesPath(segments)
-            || ContainsProtectedApplicationSegment(segments)
-            || ContainsUserOneDrivePath(segments))
+        if (segments.Length == 0 || MatchesImmutableProtectionRule(segments))
         {
             return true;
         }
 
         return IsUnallowlistedTargetDriveRootPath(trimmedPath, segments, policy);
     }
+
+    private static bool MatchesImmutableProtectionRule(string[] segments) =>
+        IsProtectedWindowsOrProgramFilesPath(segments)
+        || ContainsProtectedApplicationSegment(segments)
+        || ContainsProtectedUserProfileSubtree(segments)
+        || ContainsProtectedBrowserOrDiscordPath(segments);
 
     private static bool IsProtectedWindowsOrProgramFilesPath(string[] segments)
     {
@@ -78,14 +154,8 @@ public static class HardProtectedPaths
     {
         for (int index = 0; index < segments.Length; index++)
         {
-            if (string.Equals(segments[index], "Claude-Data", StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-
-            if (string.Equals(segments[index], ".gemini", StringComparison.OrdinalIgnoreCase)
-                && index + 1 < segments.Length
-                && string.Equals(segments[index + 1], "antigravity-cli", StringComparison.OrdinalIgnoreCase))
+            if (IsProtectedApplicationSegment(segments[index])
+                || IsAntigravityCliPair(segments, index))
             {
                 return true;
             }
@@ -94,13 +164,158 @@ public static class HardProtectedPaths
         return false;
     }
 
-    private static bool ContainsUserOneDrivePath(string[] segments)
+    private static bool IsProtectedApplicationSegment(string segment) =>
+        ProtectedApplicationSegments.Contains(segment)
+        || segment.StartsWith(WhatsAppPackageSegmentPrefix, StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsAntigravityCliPair(string[] segments, int index) =>
+        index + 1 < segments.Length
+        && string.Equals(segments[index], ".gemini", StringComparison.OrdinalIgnoreCase)
+        && string.Equals(segments[index + 1], "antigravity-cli", StringComparison.OrdinalIgnoreCase);
+
+    private static bool ContainsProtectedUserProfileSubtree(string[] segments)
     {
         for (int index = 0; index + 2 < segments.Length; index++)
         {
-            if (string.Equals(segments[index], "Users", StringComparison.OrdinalIgnoreCase)
-                && segments[index + 1].Length > 0
-                && segments[index + 2].StartsWith("OneDrive", StringComparison.OrdinalIgnoreCase))
+            if (!string.Equals(segments[index], "Users", StringComparison.OrdinalIgnoreCase)
+                || segments[index + 1].Length == 0)
+            {
+                continue;
+            }
+
+            string userSubfolder = segments[index + 2];
+            if (userSubfolder.StartsWith("OneDrive", StringComparison.OrdinalIgnoreCase)
+                || ProtectedUserFolders.Contains(userSubfolder))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool ContainsProtectedBrowserOrDiscordPath(string[] segments) =>
+        ContainsProtectedBrowserDataSegment(segments)
+        || IsProtectedChromiumUserDataPath(segments)
+        || IsProtectedFirefoxProfilePath(segments)
+        || ContainsProtectedDiscordSettings(segments);
+
+    private static bool ContainsProtectedBrowserDataSegment(string[] segments)
+    {
+        foreach (string segment in segments)
+        {
+            if (ProtectedBrowserDataSegments.Contains(segment))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsProtectedChromiumUserDataPath(string[] segments)
+    {
+        for (int index = 0; index + 1 < segments.Length; index++)
+        {
+            if (ChromiumBrowserSegments.Contains(segments[index])
+                && string.Equals(segments[index + 1], "User Data", StringComparison.OrdinalIgnoreCase)
+                && !IsStrictDescendantOfChromiumCache(segments, index + 2))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsStrictDescendantOfChromiumCache(string[] segments, int searchStart)
+    {
+        for (int index = searchStart; index < segments.Length; index++)
+        {
+            if (ChromiumDisposableCacheSegments.Contains(segments[index])
+                && HasNonEmptyDescendant(segments, index + 1))
+            {
+                return true;
+            }
+
+            if (MatchesTwoSegmentChromiumCache(segments, index)
+                && HasNonEmptyDescendant(segments, index + 2))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool MatchesTwoSegmentChromiumCache(string[] segments, int startIndex)
+    {
+        if (startIndex + 1 >= segments.Length)
+        {
+            return false;
+        }
+
+        return (string.Equals(segments[startIndex], "Cache", StringComparison.OrdinalIgnoreCase)
+                && string.Equals(segments[startIndex + 1], "Cache_Data", StringComparison.OrdinalIgnoreCase))
+            || (string.Equals(segments[startIndex], "Service Worker", StringComparison.OrdinalIgnoreCase)
+                && string.Equals(segments[startIndex + 1], "CacheStorage", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static bool IsProtectedFirefoxProfilePath(string[] segments)
+    {
+        for (int index = 0; index + 2 < segments.Length; index++)
+        {
+            if (string.Equals(segments[index], "Mozilla", StringComparison.OrdinalIgnoreCase)
+                && string.Equals(segments[index + 1], "Firefox", StringComparison.OrdinalIgnoreCase)
+                && string.Equals(segments[index + 2], "Profiles", StringComparison.OrdinalIgnoreCase)
+                && !IsStrictDescendantOfSegment(segments, index + 3, "cache2"))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsStrictDescendantOfSegment(string[] segments, int searchStart, string allowedFolder)
+    {
+        for (int index = searchStart; index < segments.Length; index++)
+        {
+            if (string.Equals(segments[index], allowedFolder, StringComparison.OrdinalIgnoreCase)
+                && HasNonEmptyDescendant(segments, index + 1))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool ContainsProtectedDiscordSettings(string[] segments)
+    {
+        bool insideDiscord = false;
+        foreach (string segment in segments)
+        {
+            if (!insideDiscord)
+            {
+                insideDiscord = string.Equals(segment, "discord", StringComparison.OrdinalIgnoreCase);
+                continue;
+            }
+
+            if (string.Equals(segment, "settings.json", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool HasNonEmptyDescendant(string[] segments, int startIndex)
+    {
+        for (int index = startIndex; index < segments.Length; index++)
+        {
+            if (segments[index].Length > 0)
             {
                 return true;
             }
