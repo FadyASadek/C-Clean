@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <AssemblyName>Laptop-Care-Suite-Setup</AssemblyName>
+    <RootNamespace>Cclean.SuiteInstaller</RootNamespace>
+    <ApplicationIcon>..\Cclean.Portable\Assets\cclean.ico</ApplicationIcon>
+    <Version>4.1.0</Version>
+    <AssemblyVersion>4.1.0.0</AssemblyVersion>
+    <FileVersion>4.1.0.0</FileVersion>
+    <InformationalVersion>4.1.0</InformationalVersion>
+    <Product>Laptop Care Suite Setup</Product>
+    <Company>Fady Ashraf</Company>
+    <Authors>Fady Ashraf</Authors>
+    <Description>Offline Bilingual 1-Click Installer for C-Clean and Battery Doctor</Description>
+    <Copyright>Copyright (c) 2026 Fady Ashraf</Copyright>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Resource Include="..\Cclean.Portable\Assets\cclean.ico" Link="Assets\cclean.ico" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(EmbedSuitePayloads)' == 'true' and '$(CcleanSetupPayloadPath)' != '' and Exists('$(CcleanSetupPayloadPath)')">
+    <EmbeddedResource Include="$(CcleanSetupPayloadPath)" LogicalName="Cclean.SuiteInstaller.Payloads.C-Clean-Setup.exe" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(EmbedSuitePayloads)' == 'true' and '$(BatteryDoctorSetupPayloadPath)' != '' and Exists('$(BatteryDoctorSetupPayloadPath)')">
+    <EmbeddedResource Include="$(BatteryDoctorSetupPayloadPath)" LogicalName="Cclean.SuiteInstaller.Payloads.Battery-Doctor-Setup.exe" />
+  </ItemGroup>
+</Project>

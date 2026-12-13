@@ -19,6 +19,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Cclean.Portable", "src\Ccle
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Cclean.Installer", "src\Cclean.Installer\Cclean.Installer.csproj", "{9CA83CCD-03A6-4B3B-B3F9-61DB63ACE0CD}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Cclean.SuiteInstaller", "src\Cclean.SuiteInstaller\Cclean.SuiteInstaller.csproj", "{F82041D9-4855-4549-B5D2-254111A19E15}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -101,6 +103,18 @@ Global
 		{9CA83CCD-03A6-4B3B-B3F9-61DB63ACE0CD}.Release|x64.Build.0 = Release|Any CPU
 		{9CA83CCD-03A6-4B3B-B3F9-61DB63ACE0CD}.Release|x86.ActiveCfg = Release|Any CPU
 		{9CA83CCD-03A6-4B3B-B3F9-61DB63ACE0CD}.Release|x86.Build.0 = Release|Any CPU
+		{F82041D9-4855-4549-B5D2-254111A19E15}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{F82041D9-4855-4549-B5D2-254111A19E15}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{F82041D9-4855-4549-B5D2-254111A19E15}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{F82041D9-4855-4549-B5D2-254111A19E15}.Debug|x64.Build.0 = Debug|Any CPU
+		{F82041D9-4855-4549-B5D2-254111A19E15}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{F82041D9-4855-4549-B5D2-254111A19E15}.Debug|x86.Build.0 = Debug|Any CPU
+		{F82041D9-4855-4549-B5D2-254111A19E15}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{F82041D9-4855-4549-B5D2-254111A19E15}.Release|Any CPU.Build.0 = Release|Any CPU
+		{F82041D9-4855-4549-B5D2-254111A19E15}.Release|x64.ActiveCfg = Release|Any CPU
+		{F82041D9-4855-4549-B5D2-254111A19E15}.Release|x64.Build.0 = Release|Any CPU
+		{F82041D9-4855-4549-B5D2-254111A19E15}.Release|x86.ActiveCfg = Release|Any CPU
+		{F82041D9-4855-4549-B5D2-254111A19E15}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -112,5 +126,6 @@ Global
 		{8F3B9A62-4C2E-4D7A-9B15-7E2D6F1A4C83} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
 		{4C8E31D9-6B4A-49E7-B8F2-2D9A5C71E304} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
 		{9CA83CCD-03A6-4B3B-B3F9-61DB63ACE0CD} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
+		{F82041D9-4855-4549-B5D2-254111A19E15} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
 	EndGlobalSection
 EndGlobal
