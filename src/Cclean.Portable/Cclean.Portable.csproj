@@ -6,11 +6,16 @@
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <AssemblyName>C-Clean-Portable</AssemblyName>
     <RootNamespace>Cclean.Portable</RootNamespace>
+    <ApplicationIcon>Assets\cclean.ico</ApplicationIcon>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>
   </PropertyGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\cclean.ico" />
+  </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\Cclean.Core\Cclean.Core.csproj" />
