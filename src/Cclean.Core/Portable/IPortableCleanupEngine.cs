@@ -18,7 +18,9 @@ public sealed record PortableEngineV3Boundaries(
     IFileVersionInspector FileVersionInspector,
     IRecycleBinAgedInspector? RecycleBinAgedInspector = null)
 {
-    public static PortableEngineV3Boundaries CreateWindowsDefaults(IFileSystemBoundary fileSystem)
+    public static PortableEngineV3Boundaries CreateWindowsDefaults(
+        IFileSystemBoundary fileSystem,
+        string? targetUserSid = null)
     {
         ArgumentNullException.ThrowIfNull(fileSystem);
 
@@ -29,7 +31,7 @@ public sealed record PortableEngineV3Boundaries(
             new WindowsUserEnvironmentBoundary(),
             new WindowsPortableActionRunner(),
             new WindowsFileVersionInspector(fileSystem),
-            new RecycleBinAgedService(fileSystem));
+            RecycleBinAgedService.CreateForTargetUserSid(fileSystem, targetUserSid));
     }
 
     public static PortableEngineV3Boundaries CreatePassiveNoOp() =>

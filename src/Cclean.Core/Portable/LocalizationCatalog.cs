@@ -60,6 +60,12 @@ public static class PortableTextKeys
     public const string CatBrowserBraveDesc = nameof(CatBrowserBraveDesc);
     public const string CatBrowserFirefoxTitle = nameof(CatBrowserFirefoxTitle);
     public const string CatBrowserFirefoxDesc = nameof(CatBrowserFirefoxDesc);
+    public const string CatBrowserOperaTitle = nameof(CatBrowserOperaTitle);
+    public const string CatBrowserOperaDesc = nameof(CatBrowserOperaDesc);
+    public const string CatBrowserOperaGxTitle = nameof(CatBrowserOperaGxTitle);
+    public const string CatBrowserOperaGxDesc = nameof(CatBrowserOperaGxDesc);
+    public const string CatBrowserVivaldiTitle = nameof(CatBrowserVivaldiTitle);
+    public const string CatBrowserVivaldiDesc = nameof(CatBrowserVivaldiDesc);
     public const string CatAppCachesTitle = nameof(CatAppCachesTitle);
     public const string CatAppCachesDesc = nameof(CatAppCachesDesc);
     public const string CatWindowsUpdateTitle = nameof(CatWindowsUpdateTitle);
@@ -169,6 +175,12 @@ public static class PortableTextKeys
     public const string EnableHibernationButton = nameof(EnableHibernationButton);
     public const string EnableHibernationSuccess = nameof(EnableHibernationSuccess);
     public const string EnableHibernationFailed = nameof(EnableHibernationFailed);
+    public const string ModeInstalledDesktopBadge = nameof(ModeInstalledDesktopBadge);
+    public const string NotifyLowSpaceTitle = nameof(NotifyLowSpaceTitle);
+    public const string NotifyLowSpaceBodyFormat = nameof(NotifyLowSpaceBodyFormat);
+    public const string NotifyDriftGrowthTitle = nameof(NotifyDriftGrowthTitle);
+    public const string NotifyDriftGrowthBodyFormat = nameof(NotifyDriftGrowthBodyFormat);
+    public const string NotifyLowSpaceAndDriftBodyFormat = nameof(NotifyLowSpaceAndDriftBodyFormat);
 }
 
 public static class LocalizationCatalog
@@ -262,6 +274,12 @@ public static class LocalizationCatalog
             [PortableTextKeys.CatBrowserBraveDesc] = ChromiumBrowserCacheDescEn,
             [PortableTextKeys.CatBrowserFirefoxTitle] = "Mozilla Firefox Cache",
             [PortableTextKeys.CatBrowserFirefoxDesc] = "Disposable cache2 data only. Passwords, logins, cookies, bookmarks, history, and extensions are never touched.",
+            [PortableTextKeys.CatBrowserOperaTitle] = "Opera Browser Cache",
+            [PortableTextKeys.CatBrowserOperaDesc] = ChromiumBrowserCacheDescEn,
+            [PortableTextKeys.CatBrowserOperaGxTitle] = "Opera GX Browser Cache",
+            [PortableTextKeys.CatBrowserOperaGxDesc] = ChromiumBrowserCacheDescEn,
+            [PortableTextKeys.CatBrowserVivaldiTitle] = "Vivaldi Browser Cache",
+            [PortableTextKeys.CatBrowserVivaldiDesc] = ChromiumBrowserCacheDescEn,
             [PortableTextKeys.CatAppCachesTitle] = "Common App & Thumbnail Caches",
             [PortableTextKeys.CatAppCachesDesc] = "Regenerable caches from Discord, Spotify, Teams, Adobe Media Cache, and unlocked Explorer thumbnails. Login sessions stay intact.",
             [PortableTextKeys.CatWindowsUpdateTitle] = "Windows Update Download Cache",
@@ -370,7 +388,13 @@ public static class LocalizationCatalog
             [PortableTextKeys.HibernationDisabledDesc] = "Currently disabled (saving C:\\ disk space). Zero personal data is affected — click below anytime to re-enable Hibernation.",
             [PortableTextKeys.EnableHibernationButton] = "Re-enable Hibernation (powercfg -h on)",
             [PortableTextKeys.EnableHibernationSuccess] = "Windows Hibernation has been re-enabled successfully.",
-            [PortableTextKeys.EnableHibernationFailed] = "Could not re-enable hibernation. Ensure Administrator mode is active."
+            [PortableTextKeys.EnableHibernationFailed] = "Could not re-enable hibernation. Ensure Administrator mode is active.",
+            [PortableTextKeys.ModeInstalledDesktopBadge] = "Installed Mode",
+            [PortableTextKeys.NotifyLowSpaceTitle] = "C-Clean: Low Space on C:\\",
+            [PortableTextKeys.NotifyLowSpaceBodyFormat] = "Only {0} ({1}) free on C:\\. Open C-Clean and run 1-Click Smart Clean safely.",
+            [PortableTextKeys.NotifyDriftGrowthTitle] = "C-Clean: Rapid Disk Growth Detected",
+            [PortableTextKeys.NotifyDriftGrowthBodyFormat] = "Temporary and cache folders grew by {0} since the last check. Open C-Clean to run 1-Click Smart Clean.",
+            [PortableTextKeys.NotifyLowSpaceAndDriftBodyFormat] = "Only {0} free on C:\\ and temporary/cache folders grew by {1}. Open C-Clean to run 1-Click Smart Clean."
         }.ToFrozenDictionary(StringComparer.Ordinal);
 
     private static FrozenDictionary<string, string> CreateArabicCatalog() =>
@@ -431,6 +455,12 @@ public static class LocalizationCatalog
             [PortableTextKeys.CatBrowserBraveDesc] = ChromiumBrowserCacheDescAr,
             [PortableTextKeys.CatBrowserFirefoxTitle] = "كاش متصفح Mozilla Firefox",
             [PortableTextKeys.CatBrowserFirefoxDesc] = "بيانات الكاش المؤقت cache2 فقط. لا يحذف كلمات المرور أو تسجيلات الدخول أو الكوكيز أو المفضلة أو السجل أو الإضافات.",
+            [PortableTextKeys.CatBrowserOperaTitle] = "كاش متصفح Opera",
+            [PortableTextKeys.CatBrowserOperaDesc] = ChromiumBrowserCacheDescAr,
+            [PortableTextKeys.CatBrowserOperaGxTitle] = "كاش متصفح Opera GX",
+            [PortableTextKeys.CatBrowserOperaGxDesc] = ChromiumBrowserCacheDescAr,
+            [PortableTextKeys.CatBrowserVivaldiTitle] = "كاش متصفح Vivaldi",
+            [PortableTextKeys.CatBrowserVivaldiDesc] = ChromiumBrowserCacheDescAr,
             [PortableTextKeys.CatAppCachesTitle] = "كاش التطبيقات والصور المصغرة",
             [PortableTextKeys.CatAppCachesDesc] = "كاش قابل لإعادة البناء من Discord وSpotify وTeams وAdobe والصور المصغرة. تبقى تسجيلات الدخول سليمة.",
             [PortableTextKeys.CatWindowsUpdateTitle] = "كاش تنزيلات تحديثات ويندوز",
@@ -539,6 +569,12 @@ public static class LocalizationCatalog
             [PortableTextKeys.HibernationDisabledDesc] = "متوقف حالياً (يوفر مساحة على \u2066C:\\\u2069). لا يتأثر أي ملف شخصي — اضغط أدناه في أي وقت لإعادة تفعيل وضع السبات.",
             [PortableTextKeys.EnableHibernationButton] = "إعادة تفعيل وضع السبات (powercfg -h on)",
             [PortableTextKeys.EnableHibernationSuccess] = "تمت إعادة تفعيل وضع السبات في ويندوز بنجاح.",
-            [PortableTextKeys.EnableHibernationFailed] = "تعذر إعادة تفعيل وضع السبات. تأكد من تشغيل البرنامج بوضع المسؤول."
+            [PortableTextKeys.EnableHibernationFailed] = "تعذر إعادة تفعيل وضع السبات. تأكد من تشغيل البرنامج بوضع المسؤول.",
+            [PortableTextKeys.ModeInstalledDesktopBadge] = "الوضع المثبت",
+            [PortableTextKeys.NotifyLowSpaceTitle] = "C-Clean: مساحة قرص \u2066C:\\\u2069 منخفضة",
+            [PortableTextKeys.NotifyLowSpaceBodyFormat] = "تبقى \u2066{0}\u2069 (\u2066{1}\u2069) فقط على قرص \u2066C:\\\u2069. افتح C-Clean وشغّل التنظيف الذكي بضغطة واحدة.",
+            [PortableTextKeys.NotifyDriftGrowthTitle] = "C-Clean: رصد نمو سريع في مساحة القرص",
+            [PortableTextKeys.NotifyDriftGrowthBodyFormat] = "زادت الملفات المؤقتة والكاش بمقدار \u2066{0}\u2069 منذ آخر فحص. افتح C-Clean لتشغيل التنظيف الذكي.",
+            [PortableTextKeys.NotifyLowSpaceAndDriftBodyFormat] = "تبقى \u2066{0}\u2069 فقط على \u2066C:\\\u2069 وزادت الملفات المؤقتة بمقدار \u2066{1}\u2069. افتح C-Clean لتشغيل التنظيف الذكي."
         }.ToFrozenDictionary(StringComparer.Ordinal);
 }

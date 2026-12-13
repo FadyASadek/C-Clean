@@ -43,6 +43,28 @@ public sealed class RecycleBinAgedService : IRecycleBinAgedInspector
         _userRecycleBinFolderResolver = userRecycleBinFolderResolver ?? ResolveCurrentUserRecycleBinFolder;
     }
 
+    public static string? TryGetCurrentUserSid() =>
+        OperatingSystem.IsWindows() ? TryResolveCurrentUserSid() : null;
+
+    public static RecycleBinAgedService CreateForTargetUserSid(
+        IFileSystemBoundary fileSystem,
+        string? targetUserSid,
+        TimeProvider? timeProvider = null)
+    {
+        ArgumentNullException.ThrowIfNull(fileSystem);
+
+        if (!TargetUserProfileResolver.IsValidUserSid(targetUserSid))
+        {
+            return new RecycleBinAgedService(fileSystem, timeProvider);
+        }
+
+        string normalizedSid = targetUserSid.Trim().ToUpperInvariant();
+        return new RecycleBinAgedService(
+            fileSystem,
+            timeProvider,
+            validatedRoot => Path.Combine(validatedRoot, RecycleBinDirectoryName, normalizedSid));
+    }
+
     public static bool TryParseRecycleBinMetadataFile(
         ReadOnlySpan<byte> bytes,
         out long originalSizeBytes,
@@ -1016,12 +1038,7 @@ public sealed class RecycleBinAgedService : IRecycleBinAgedInspector
 
     private static string? ResolveCurrentUserRecycleBinFolder(string validatedRoot)
     {
-        if (!OperatingSystem.IsWindows())
-        {
-            return null;
-        }
-
-        string? userSid = TryResolveCurrentUserSid();
+        string? userSid = TryGetCurrentUserSid();
         if (string.IsNullOrWhiteSpace(userSid)
             || !userSid.StartsWith("S-", StringComparison.OrdinalIgnoreCase)
             || userSid.IndexOfAny(InvalidSidCharacters) >= 0)

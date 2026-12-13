@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Runtime.InteropServices;
+using Cclean.Portable;
 using Cclean.Safety;
 
 namespace Cclean.Boundaries;
@@ -24,10 +25,17 @@ public sealed class WindowsSystemEnvironmentBoundary : ISystemEnvironmentBoundar
     };
 
     private readonly IProcessInspector _processInspector;
+    private readonly TargetUserProfileOverride? _targetUserProfile;
+    private readonly Func<bool> _elevationProbe;
 
-    public WindowsSystemEnvironmentBoundary(IProcessInspector? processInspector = null)
+    public WindowsSystemEnvironmentBoundary(
+        IProcessInspector? processInspector = null,
+        TargetUserProfileOverride? targetUserProfile = null,
+        Func<bool>? elevationProbe = null)
     {
         _processInspector = processInspector ?? new WindowsProcessInspector();
+        _targetUserProfile = targetUserProfile;
+        _elevationProbe = elevationProbe ?? QueryCurrentProcessElevation;
     }
 
     public string GetSystemDriveRoot()
@@ -51,7 +59,9 @@ public sealed class WindowsSystemEnvironmentBoundary : ISystemEnvironmentBoundar
             Math.Max(0L, drive.AvailableFreeSpace));
     }
 
-    public bool IsElevated()
+    public bool IsElevated() => _elevationProbe();
+
+    private static bool QueryCurrentProcessElevation()
     {
         if (!OpenProcessToken(GetCurrentProcess(), TokenQueryAccess, out IntPtr tokenHandle)
             || tokenHandle == IntPtr.Zero)
@@ -83,8 +93,47 @@ public sealed class WindowsSystemEnvironmentBoundary : ISystemEnvironmentBoundar
 
     public string GetMachineName() => Environment.MachineName;
 
-    public string? GetEnvironmentVariable(string variableName) =>
-        Environment.GetEnvironmentVariable(variableName);
+    public string? GetEnvironmentVariable(string variableName)
+    {
+        if (_targetUserProfile is not null && !string.IsNullOrEmpty(variableName))
+        {
+            string? overriddenValue = TryResolveProfileEnvironmentOverride(variableName, _targetUserProfile);
+            if (overriddenValue is not null && IsElevated())
+            {
+                return overriddenValue;
+            }
+        }
+
+        return Environment.GetEnvironmentVariable(variableName);
+    }
+
+    private static string? TryResolveProfileEnvironmentOverride(
+        string variableName,
+        TargetUserProfileOverride profileOverride)
+    {
+        if (string.Equals(variableName, "USERPROFILE", StringComparison.OrdinalIgnoreCase))
+        {
+            return profileOverride.ProfilePath;
+        }
+
+        if (string.Equals(variableName, "LOCALAPPDATA", StringComparison.OrdinalIgnoreCase))
+        {
+            return profileOverride.LocalAppDataPath;
+        }
+
+        if (string.Equals(variableName, "APPDATA", StringComparison.OrdinalIgnoreCase))
+        {
+            return profileOverride.AppDataPath;
+        }
+
+        if (string.Equals(variableName, "TEMP", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(variableName, "TMP", StringComparison.OrdinalIgnoreCase))
+        {
+            return profileOverride.TempPath;
+        }
+
+        return null;
+    }
 
     public string GetCurrentUiLanguageCode() =>
         CultureInfo.CurrentUICulture.TwoLetterISOLanguageName;

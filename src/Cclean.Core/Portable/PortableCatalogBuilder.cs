@@ -12,6 +12,9 @@ public static class PortableCategoryIds
     public const string BrowserEdge = "browser-edge";
     public const string BrowserBrave = "browser-brave";
     public const string BrowserFirefox = "browser-firefox";
+    public const string BrowserOpera = "browser-opera";
+    public const string BrowserOperaGx = "browser-opera-gx";
+    public const string BrowserVivaldi = "browser-vivaldi";
     public const string AppCaches = "app-caches";
     public const string WindowsUpdateCache = "windows-update-cache";
     public const string RecycleBin = "recycle-bin";
@@ -37,6 +40,7 @@ public sealed class PortableCatalogBuilder(
     private const string VsInstallerRequiredChildFile = "vs_installer.exe";
     private const string ChromiumDefaultProfileName = "Default";
     private const string ChromiumProfilePrefix = "Profile ";
+    private const string OperaVendorFolderName = "Opera Software";
     private const string MsixTeamsWebViewDefaultRelativePath =
         @"Packages\MSTeams_8wekyb3d8bbwe\LocalCache\Microsoft\MSTeams\EBWebView\Default";
     private const string NetworkServiceDeliveryOptRelativePath =
@@ -67,6 +71,12 @@ public sealed class PortableCatalogBuilder(
         new("DawnCache", "dawn-cache"),
         new("DawnGraphiteCache", "dawn-graphite-cache"),
         new("DawnWebGPUCache", "dawn-webgpu-cache")
+    ];
+
+    private static readonly CacheLeafSpec[] OperaCacheLeaves =
+    [
+        .. ChromiumCacheLeaves,
+        new(@"System Cache\Cache_Data", "system-cache-data")
     ];
 
     private static readonly CacheLeafSpec[] DiscordCacheLeaves =
@@ -117,7 +127,29 @@ public sealed class PortableCatalogBuilder(
             PortableTextKeys.CatBrowserBraveTitle,
             PortableTextKeys.CatBrowserBraveDesc,
             @"BraveSoftware\Brave-Browser\User Data",
-            "brave")
+            "brave"),
+        new(
+            PortableCategoryIds.BrowserVivaldi,
+            PortableTextKeys.CatBrowserVivaldiTitle,
+            PortableTextKeys.CatBrowserVivaldiDesc,
+            @"Vivaldi\User Data",
+            "vivaldi")
+    ];
+
+    private static readonly OperaBrowserSpec[] OperaBrowsers =
+    [
+        new(
+            PortableCategoryIds.BrowserOpera,
+            PortableTextKeys.CatBrowserOperaTitle,
+            PortableTextKeys.CatBrowserOperaDesc,
+            "Opera Stable",
+            "opera"),
+        new(
+            PortableCategoryIds.BrowserOperaGx,
+            PortableTextKeys.CatBrowserOperaGxTitle,
+            PortableTextKeys.CatBrowserOperaGxDesc,
+            "Opera GX Stable",
+            "opera")
     ];
 
     private readonly IFileSystemBoundary _fileSystem = fileSystem
@@ -134,9 +166,8 @@ public sealed class PortableCatalogBuilder(
         [
             BuildTempFilesCategory(environment),
             BuildCrashReportsCategory(environment),
-            BuildChromiumCategory(ChromiumBrowsers[0], environment),
-            BuildChromiumCategory(ChromiumBrowsers[1], environment),
-            BuildChromiumCategory(ChromiumBrowsers[2], environment),
+            .. ChromiumBrowsers.Select(browser => BuildChromiumCategory(browser, environment)),
+            .. OperaBrowsers.Select(browser => BuildOperaCategory(browser, environment)),
             BuildFirefoxCategory(environment),
             BuildAppCachesCategory(environment),
             BuildGpuDriverCachesCategory(environment),
@@ -423,18 +454,115 @@ public sealed class PortableCatalogBuilder(
         List<ResolvedAgeDeleteRule> rules = [];
         string profileToken = SanitizeRuleIdToken(profileDir.Name);
 
-        foreach (CacheLeafSpec leaf in ChromiumCacheLeaves)
+        foreach (DiscoveredCacheLeaf leaf in EnumerateExistingCacheLeaves(
+            $"{categoryId}-{profileToken}",
+            profileDir.FullPath,
+            ChromiumCacheLeaves,
+            targetDrive))
         {
-            string? leafRoot = TryNormalizeExistingSafeDirectory(
-                Path.Combine(profileDir.FullPath, leaf.RelativePath),
-                targetDrive);
-            if (leafRoot is not null)
+            rules.AddRange(BuildFileAndDirectoryRules(leaf.RuleIdPrefix, leaf.NormalizedRoot));
+        }
+
+        return rules;
+    }
+
+    private PortableCategoryDefinition BuildOperaCategory(
+        OperaBrowserSpec browserSpec,
+        CatalogEnvironment environment)
+    {
+        string? localRoot = TryNormalizeExistingSafeDirectory(
+            CombineIfBasePresent(environment.LocalAppData, OperaVendorFolderName, browserSpec.EditionFolderName),
+            environment.TargetDrive);
+        string? roamingRoot = TryNormalizeExistingSafeDirectory(
+            CombineIfBasePresent(environment.AppData, OperaVendorFolderName, browserSpec.EditionFolderName),
+            environment.TargetDrive);
+
+        bool detected = localRoot is not null || roamingRoot is not null;
+        List<ResolvedAgeDeleteRule> rules = detected
+            ? DiscoverOperaCacheRules(browserSpec.CategoryId, localRoot, roamingRoot, environment.TargetDrive)
+            : [];
+
+        return new PortableCategoryDefinition
+        {
+            Id = browserSpec.CategoryId,
+            Kind = PortableCategoryKind.FileRules,
+            TitleKey = browserSpec.TitleKey,
+            DescriptionKey = browserSpec.DescriptionKey,
+            CheckedByDefault = true,
+            RequiresElevation = false,
+            RequiresWindowsUpdateIdle = false,
+            HideWhenAbsent = true,
+            BlockingProcessNames = [browserSpec.ProcessName],
+            RuleGroups = WrapSingleRuleGroup(browserSpec.CategoryId, rules),
+            DetectedOnMachine = detected
+        };
+    }
+
+    private List<ResolvedAgeDeleteRule> DiscoverOperaCacheRules(
+        string categoryId,
+        string? localRoot,
+        string? roamingRoot,
+        string targetDrive)
+    {
+        HashSet<string> seenLeafRoots = new(StringComparer.OrdinalIgnoreCase);
+        List<ResolvedAgeDeleteRule> rules = [];
+        IEnumerable<DiscoveredCacheLeaf> localLeaves = localRoot is null
+            ? []
+            : EnumerateOperaEditionLeaves(categoryId, "local", localRoot, targetDrive);
+        IEnumerable<DiscoveredCacheLeaf> roamingLeaves = roamingRoot is null
+            ? []
+            : EnumerateOperaEditionLeaves(categoryId, "roaming", roamingRoot, targetDrive);
+
+        foreach (DiscoveredCacheLeaf leaf in localLeaves.Concat(roamingLeaves))
+        {
+            if (seenLeafRoots.Add(leaf.NormalizedRoot))
             {
-                rules.AddRange(BuildFileAndDirectoryRules($"{categoryId}-{profileToken}-{leaf.RuleToken}", leafRoot));
+                rules.AddRange(BuildFileAndDirectoryRules(leaf.RuleIdPrefix, leaf.NormalizedRoot));
             }
         }
 
         return rules;
+    }
+
+    private IEnumerable<DiscoveredCacheLeaf> EnumerateOperaEditionLeaves(
+        string categoryId,
+        string scopeTag,
+        string editionRoot,
+        string targetDrive)
+    {
+        string directPrefix = $"{categoryId}-{scopeTag}";
+        IEnumerable<DiscoveredCacheLeaf> directLeaves = EnumerateExistingCacheLeaves(
+            directPrefix,
+            editionRoot,
+            OperaCacheLeaves,
+            targetDrive);
+        IEnumerable<DiscoveredCacheLeaf> profileLeaves = EnumerateSafeSubdirectories(editionRoot)
+            .Where(profileDir => IsChromiumProfileDirectoryName(profileDir.Name))
+            .SelectMany(profileDir => EnumerateExistingCacheLeaves(
+                $"{directPrefix}-{SanitizeRuleIdToken(profileDir.Name)}",
+                profileDir.FullPath,
+                OperaCacheLeaves,
+                targetDrive));
+
+        return directLeaves.Concat(profileLeaves);
+    }
+
+    private IEnumerable<DiscoveredCacheLeaf> EnumerateExistingCacheLeaves(
+        string ruleIdPrefix,
+        string containerDirectory,
+        IReadOnlyList<CacheLeafSpec> leafSpecs,
+        string targetDrive)
+    {
+        foreach (CacheLeafSpec leaf in leafSpecs)
+        {
+            string? leafRoot = TryNormalizeExistingSafeDirectory(
+                Path.Combine(containerDirectory, leaf.RelativePath),
+                targetDrive);
+            if (leafRoot is not null)
+            {
+                yield return new DiscoveredCacheLeaf($"{ruleIdPrefix}-{leaf.RuleToken}", leafRoot);
+            }
+        }
     }
 
     private PortableCategoryDefinition BuildFirefoxCategory(CatalogEnvironment environment)
@@ -1350,6 +1478,15 @@ public sealed class PortableCatalogBuilder(
         string DescriptionKey,
         string RelativeUserDataPath,
         string ProcessName);
+
+    private sealed record OperaBrowserSpec(
+        string CategoryId,
+        string TitleKey,
+        string DescriptionKey,
+        string EditionFolderName,
+        string ProcessName);
+
+    private sealed record DiscoveredCacheLeaf(string RuleIdPrefix, string NormalizedRoot);
 
     private sealed class CatalogEnvironment
     {

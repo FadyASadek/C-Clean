@@ -171,7 +171,9 @@ public sealed class HeuristicCacheDiscovery
         "JetBrains",
         "Postman",
         "Docker",
-        "Package Cache"
+        "Package Cache",
+        "Opera Software",
+        "Vivaldi"
     };
 
     private static readonly HashSet<string> BuiltInCoveredRelativePaths = new(StringComparer.OrdinalIgnoreCase)

@@ -97,7 +97,8 @@ public static class HardProtectedPaths
     {
         "Chrome",
         "Edge",
-        "Brave-Browser"
+        "Brave-Browser",
+        "Vivaldi"
     };
 
     private static readonly HashSet<string> ChromiumDisposableCacheSegments = new(StringComparer.OrdinalIgnoreCase)
@@ -225,6 +226,7 @@ public static class HardProtectedPaths
     private static bool ContainsProtectedBrowserOrDiscordPath(string[] segments) =>
         ContainsProtectedBrowserDataSegment(segments)
         || IsProtectedChromiumUserDataPath(segments)
+        || IsProtectedOperaProfilePath(segments)
         || IsProtectedFirefoxProfilePath(segments)
         || ContainsProtectedDiscordSettings(segments);
 
@@ -248,6 +250,20 @@ public static class HardProtectedPaths
             if (ChromiumBrowserSegments.Contains(segments[index])
                 && string.Equals(segments[index + 1], "User Data", StringComparison.OrdinalIgnoreCase)
                 && !IsStrictDescendantOfChromiumCache(segments, index + 2))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsProtectedOperaProfilePath(string[] segments)
+    {
+        for (int index = 0; index < segments.Length; index++)
+        {
+            if (string.Equals(segments[index], "Opera Software", StringComparison.OrdinalIgnoreCase)
+                && !IsStrictDescendantOfChromiumCache(segments, index + 1))
             {
                 return true;
             }
@@ -283,8 +299,11 @@ public static class HardProtectedPaths
             return false;
         }
 
-        return (string.Equals(segments[startIndex], "Cache", StringComparison.OrdinalIgnoreCase)
-                && string.Equals(segments[startIndex + 1], "Cache_Data", StringComparison.OrdinalIgnoreCase))
+        bool isCacheDataLeaf = string.Equals(segments[startIndex + 1], "Cache_Data", StringComparison.OrdinalIgnoreCase)
+            && (string.Equals(segments[startIndex], "Cache", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(segments[startIndex], "System Cache", StringComparison.OrdinalIgnoreCase));
+
+        return isCacheDataLeaf
             || (string.Equals(segments[startIndex], "Service Worker", StringComparison.OrdinalIgnoreCase)
                 && string.Equals(segments[startIndex + 1], "CacheStorage", StringComparison.OrdinalIgnoreCase));
     }
