@@ -1,0 +1,314 @@
+<Application x:Class="Cclean.Installer.App"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Application.Resources>
+        <ResourceDictionary>
+            <SolidColorBrush x:Key="AppBackgroundBrush" Color="#0B1120" />
+            <SolidColorBrush x:Key="SurfaceCardBrush" Color="#131C31" />
+            <SolidColorBrush x:Key="SurfaceElevatedBrush" Color="#1B2742" />
+            <SolidColorBrush x:Key="SurfaceDeepBrush" Color="#0F172A" />
+            <SolidColorBrush x:Key="SurfaceHoverBrush" Color="#223152" />
+            <SolidColorBrush x:Key="SurfacePressedBrush" Color="#152038" />
+            <SolidColorBrush x:Key="BorderSubtleBrush" Color="#26334D" />
+            <SolidColorBrush x:Key="BorderHoverBrush" Color="#374A70" />
+
+            <SolidColorBrush x:Key="TextPrimaryBrush" Color="#F8FAFC" />
+            <SolidColorBrush x:Key="TextSecondaryBrush" Color="#94A3B8" />
+            <SolidColorBrush x:Key="TextMutedBrush" Color="#64748B" />
+            <SolidColorBrush x:Key="TextOnAccentBrush" Color="#031D14" />
+
+            <SolidColorBrush x:Key="EmeraldBrush" Color="#10B981" />
+            <SolidColorBrush x:Key="EmeraldHoverBrush" Color="#34D399" />
+            <SolidColorBrush x:Key="EmeraldPressedBrush" Color="#059669" />
+            <SolidColorBrush x:Key="EmeraldTintBrush" Color="#102C24" />
+            <SolidColorBrush x:Key="EmeraldBorderBrush" Color="#1E5C48" />
+
+            <SolidColorBrush x:Key="SkyBrush" Color="#38BDF8" />
+            <SolidColorBrush x:Key="SkyTintBrush" Color="#11273A" />
+            <SolidColorBrush x:Key="SkyBorderBrush" Color="#1E4D6B" />
+
+            <SolidColorBrush x:Key="AmberBrush" Color="#F59E0B" />
+            <SolidColorBrush x:Key="AmberTintBrush" Color="#2B2112" />
+            <SolidColorBrush x:Key="AmberBorderBrush" Color="#664716" />
+
+            <SolidColorBrush x:Key="RoseBrush" Color="#F43F5E" />
+            <SolidColorBrush x:Key="RoseHoverBrush" Color="#FB7185" />
+            <SolidColorBrush x:Key="RosePressedBrush" Color="#E11D48" />
+            <SolidColorBrush x:Key="RoseTintBrush" Color="#301521" />
+            <SolidColorBrush x:Key="RoseBorderBrush" Color="#6E2338" />
+
+            <SolidColorBrush x:Key="MutedPillBrush" Color="#1B263B" />
+            <SolidColorBrush x:Key="MutedPillBorderBrush" Color="#334155" />
+
+            <Style x:Key="SurfaceCardStyle" TargetType="{x:Type Border}">
+                <Setter Property="Background" Value="{StaticResource SurfaceCardBrush}" />
+                <Setter Property="BorderBrush" Value="{StaticResource BorderSubtleBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="14" />
+                <Setter Property="Padding" Value="20" />
+                <Setter Property="SnapsToDevicePixels" Value="True" />
+            </Style>
+
+            <Style x:Key="PathInsetTileStyle" TargetType="{x:Type Border}">
+                <Setter Property="Background" Value="{StaticResource SurfaceDeepBrush}" />
+                <Setter Property="BorderBrush" Value="{StaticResource BorderSubtleBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="10" />
+                <Setter Property="Padding" Value="14,10" />
+                <Setter Property="SnapsToDevicePixels" Value="True" />
+            </Style>
+
+            <Style x:Key="PrimaryEmeraldButtonStyle" TargetType="{x:Type Button}">
+                <Setter Property="Background" Value="{StaticResource EmeraldBrush}" />
+                <Setter Property="BorderBrush" Value="{StaticResource EmeraldBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="Foreground" Value="{StaticResource TextOnAccentBrush}" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="FontSize" Value="13.5" />
+                <Setter Property="Padding" Value="20,10" />
+                <Setter Property="MinHeight" Value="40" />
+                <Setter Property="MinWidth" Value="132" />
+                <Setter Property="Cursor" Value="Hand" />
+                <Setter Property="HorizontalContentAlignment" Value="Center" />
+                <Setter Property="VerticalContentAlignment" Value="Center" />
+                <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="{x:Type Button}">
+                            <Border x:Name="RootBorder"
+                                    Background="{TemplateBinding Background}"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                    CornerRadius="10"
+                                    SnapsToDevicePixels="True">
+                                <ContentPresenter Margin="{TemplateBinding Padding}"
+                                                  HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                                  VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                                  RecognizesAccessKey="True" />
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="RootBorder" Property="Background" Value="{StaticResource EmeraldHoverBrush}" />
+                                    <Setter TargetName="RootBorder" Property="BorderBrush" Value="{StaticResource EmeraldHoverBrush}" />
+                                </Trigger>
+                                <Trigger Property="IsPressed" Value="True">
+                                    <Setter TargetName="RootBorder" Property="Background" Value="{StaticResource EmeraldPressedBrush}" />
+                                    <Setter TargetName="RootBorder" Property="BorderBrush" Value="{StaticResource EmeraldPressedBrush}" />
+                                </Trigger>
+                                <Trigger Property="IsKeyboardFocused" Value="True">
+                                    <Setter TargetName="RootBorder" Property="BorderBrush" Value="{StaticResource TextPrimaryBrush}" />
+                                </Trigger>
+                                <Trigger Property="IsEnabled" Value="False">
+                                    <Setter TargetName="RootBorder" Property="Opacity" Value="0.45" />
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <Style x:Key="DangerRoseButtonStyle" TargetType="{x:Type Button}" BasedOn="{StaticResource PrimaryEmeraldButtonStyle}">
+                <Setter Property="Background" Value="{StaticResource RoseBrush}" />
+                <Setter Property="BorderBrush" Value="{StaticResource RoseBrush}" />
+                <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="{x:Type Button}">
+                            <Border x:Name="RootBorder"
+                                    Background="{TemplateBinding Background}"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                    CornerRadius="10"
+                                    SnapsToDevicePixels="True">
+                                <ContentPresenter Margin="{TemplateBinding Padding}"
+                                                  HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                                  VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                                  RecognizesAccessKey="True" />
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="RootBorder" Property="Background" Value="{StaticResource RoseHoverBrush}" />
+                                    <Setter TargetName="RootBorder" Property="BorderBrush" Value="{StaticResource RoseHoverBrush}" />
+                                </Trigger>
+                                <Trigger Property="IsPressed" Value="True">
+                                    <Setter TargetName="RootBorder" Property="Background" Value="{StaticResource RosePressedBrush}" />
+                                    <Setter TargetName="RootBorder" Property="BorderBrush" Value="{StaticResource RosePressedBrush}" />
+                                </Trigger>
+                                <Trigger Property="IsKeyboardFocused" Value="True">
+                                    <Setter TargetName="RootBorder" Property="BorderBrush" Value="{StaticResource TextPrimaryBrush}" />
+                                </Trigger>
+                                <Trigger Property="IsEnabled" Value="False">
+                                    <Setter TargetName="RootBorder" Property="Opacity" Value="0.45" />
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <Style x:Key="SecondaryOutlineButtonStyle" TargetType="{x:Type Button}">
+                <Setter Property="Background" Value="{StaticResource SurfaceElevatedBrush}" />
+                <Setter Property="BorderBrush" Value="{StaticResource BorderSubtleBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="FontSize" Value="13" />
+                <Setter Property="Padding" Value="16,9" />
+                <Setter Property="MinHeight" Value="40" />
+                <Setter Property="MinWidth" Value="96" />
+                <Setter Property="Cursor" Value="Hand" />
+                <Setter Property="HorizontalContentAlignment" Value="Center" />
+                <Setter Property="VerticalContentAlignment" Value="Center" />
+                <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="{x:Type Button}">
+                            <Border x:Name="RootBorder"
+                                    Background="{TemplateBinding Background}"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                    CornerRadius="10"
+                                    SnapsToDevicePixels="True">
+                                <ContentPresenter Margin="{TemplateBinding Padding}"
+                                                  HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                                  VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                                  RecognizesAccessKey="True" />
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="RootBorder" Property="Background" Value="{StaticResource SurfaceHoverBrush}" />
+                                    <Setter TargetName="RootBorder" Property="BorderBrush" Value="{StaticResource BorderHoverBrush}" />
+                                </Trigger>
+                                <Trigger Property="IsPressed" Value="True">
+                                    <Setter TargetName="RootBorder" Property="Background" Value="{StaticResource SurfacePressedBrush}" />
+                                    <Setter TargetName="RootBorder" Property="BorderBrush" Value="{StaticResource SkyBorderBrush}" />
+                                </Trigger>
+                                <Trigger Property="IsKeyboardFocused" Value="True">
+                                    <Setter TargetName="RootBorder" Property="BorderBrush" Value="{StaticResource SkyBrush}" />
+                                </Trigger>
+                                <Trigger Property="IsEnabled" Value="False">
+                                    <Setter TargetName="RootBorder" Property="Opacity" Value="0.45" />
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <Style x:Key="LanguagePillButtonStyle" TargetType="{x:Type Button}">
+                <Setter Property="Background" Value="{StaticResource MutedPillBrush}" />
+                <Setter Property="BorderBrush" Value="{StaticResource MutedPillBorderBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="FontSize" Value="12.5" />
+                <Setter Property="Padding" Value="14,6" />
+                <Setter Property="MinHeight" Value="34" />
+                <Setter Property="Cursor" Value="Hand" />
+                <Setter Property="HorizontalContentAlignment" Value="Center" />
+                <Setter Property="VerticalContentAlignment" Value="Center" />
+                <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="{x:Type Button}">
+                            <Border x:Name="RootBorder"
+                                    Background="{TemplateBinding Background}"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                    CornerRadius="17"
+                                    SnapsToDevicePixels="True">
+                                <ContentPresenter Margin="{TemplateBinding Padding}"
+                                                  HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                                  VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                                  RecognizesAccessKey="True" />
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="RootBorder" Property="Background" Value="{StaticResource SkyTintBrush}" />
+                                    <Setter TargetName="RootBorder" Property="BorderBrush" Value="{StaticResource SkyBorderBrush}" />
+                                    <Setter Property="Foreground" Value="{StaticResource SkyBrush}" />
+                                </Trigger>
+                                <Trigger Property="IsPressed" Value="True">
+                                    <Setter TargetName="RootBorder" Property="Background" Value="{StaticResource SurfacePressedBrush}" />
+                                    <Setter TargetName="RootBorder" Property="BorderBrush" Value="{StaticResource SkyBrush}" />
+                                </Trigger>
+                                <Trigger Property="IsKeyboardFocused" Value="True">
+                                    <Setter TargetName="RootBorder" Property="BorderBrush" Value="{StaticResource SkyBrush}" />
+                                </Trigger>
+                                <Trigger Property="IsEnabled" Value="False">
+                                    <Setter TargetName="RootBorder" Property="Opacity" Value="0.45" />
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <Style x:Key="DarkCheckBoxStyle" TargetType="{x:Type CheckBox}">
+                <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+                <Setter Property="FontSize" Value="13" />
+                <Setter Property="Cursor" Value="Hand" />
+                <Setter Property="VerticalContentAlignment" Value="Top" />
+                <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="{x:Type CheckBox}">
+                            <Grid Background="Transparent">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Border x:Name="CheckBoxBorder"
+                                        Grid.Column="0"
+                                        Width="20"
+                                        Height="20"
+                                        Margin="0,1,10,0"
+                                        CornerRadius="6"
+                                        Background="{StaticResource SurfaceDeepBrush}"
+                                        BorderBrush="{StaticResource BorderHoverBrush}"
+                                        BorderThickness="1.5"
+                                        VerticalAlignment="Top"
+                                        SnapsToDevicePixels="True">
+                                    <Path x:Name="CheckMark"
+                                          Data="M 4,10 L 8,14 L 16,5"
+                                          Stroke="{StaticResource TextOnAccentBrush}"
+                                          StrokeThickness="2.2"
+                                          StrokeStartLineCap="Round"
+                                          StrokeEndLineCap="Round"
+                                          StrokeLineJoin="Round"
+                                          Visibility="Collapsed" />
+                                </Border>
+                                <ContentPresenter Grid.Column="1"
+                                                  VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                                  RecognizesAccessKey="True" />
+                            </Grid>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsChecked" Value="True">
+                                    <Setter TargetName="CheckBoxBorder" Property="Background" Value="{StaticResource EmeraldBrush}" />
+                                    <Setter TargetName="CheckBoxBorder" Property="BorderBrush" Value="{StaticResource EmeraldBrush}" />
+                                    <Setter TargetName="CheckMark" Property="Visibility" Value="Visible" />
+                                </Trigger>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="CheckBoxBorder" Property="BorderBrush" Value="{StaticResource EmeraldHoverBrush}" />
+                                </Trigger>
+                                <Trigger Property="IsKeyboardFocused" Value="True">
+                                    <Setter TargetName="CheckBoxBorder" Property="BorderBrush" Value="{StaticResource SkyBrush}" />
+                                </Trigger>
+                                <Trigger Property="IsEnabled" Value="False">
+                                    <Setter Property="Opacity" Value="0.5" />
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <Style x:Key="DarkProgressBarStyle" TargetType="{x:Type ProgressBar}">
+                <Setter Property="Height" Value="6" />
+                <Setter Property="Background" Value="{StaticResource SurfaceDeepBrush}" />
+                <Setter Property="Foreground" Value="{StaticResource EmeraldBrush}" />
+                <Setter Property="BorderThickness" Value="0" />
+            </Style>
+        </ResourceDictionary>
+    </Application.Resources>
+</Application>

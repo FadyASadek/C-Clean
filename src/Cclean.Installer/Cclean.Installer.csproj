@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <AssemblyName>C-Clean-Setup</AssemblyName>
+    <RootNamespace>Cclean.Installer</RootNamespace>
+    <ApplicationIcon>..\Cclean.Portable\Assets\cclean.ico</ApplicationIcon>
+    <Version>4.1.0</Version>
+    <AssemblyVersion>4.1.0.0</AssemblyVersion>
+    <FileVersion>4.1.0.0</FileVersion>
+    <InformationalVersion>4.1.0</InformationalVersion>
+    <Product>C-Clean Setup</Product>
+    <Company>Fady Ashraf</Company>
+    <Authors>Fady Ashraf</Authors>
+    <Description>Offline Per-User Windows Installer for C-Clean</Description>
+    <Copyright>Copyright (c) 2026 Fady Ashraf</Copyright>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(PayloadExePath)' != '' and Exists('$(PayloadExePath)')">
+    <EmbeddedResource Include="$(PayloadExePath)" LogicalName="Cclean.Installer.Payload.CClean.exe" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Resource Include="..\Cclean.Portable\Assets\cclean.ico" Link="Assets\cclean.ico" />
+  </ItemGroup>
+</Project>

@@ -18,5 +18,6 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Cclean.Core\Cclean.Core.csproj" />
     <ProjectReference Include="..\..\src\Cclean.Portable\Cclean.Portable.csproj" />
+    <ProjectReference Include="..\..\src\Cclean.Installer\Cclean.Installer.csproj" />
   </ItemGroup>
 </Project>
