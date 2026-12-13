@@ -1,64 +1,70 @@
 # C-Clean
 
-C-Clean v4 is a Windows `.NET 10` disk-hygiene, diagnostics, and cleanup toolkit built on a shared safety and execution engine (`src/Cclean.Core`) with two frontends:
+C-Clean v4.1 (`4.1.0`) is a Windows `.NET 10` disk-hygiene, diagnostics, and cleanup toolkit built on a shared safety and execution engine (`src/Cclean.Core`) across four executables:
 
-- **C-Clean Portable (`C-Clean-Portable.exe`):** Native WPF (`net10.0-windows`) USB flash-drive Windows cleaner featuring a simple-first **1-Click Smart Clean** Hero flow, an open-browser retry tip, zero-regret **Safe Advanced Options** (High-Confidence-only app cache discovery, 30-day aged vs. manual preview `C:\` Recycle Bin controls, reversible Windows Hibernation toggle, cancelable `DISM`/`cleanmgr` maintenance), a read-only **Where Did My Space Go?** view (`RootCauseDoctor` + `SmartSpaceInspector`), an internal-drive **Dev Cache Relocator** with USB bus exclusion, live bilingual `عربي | EN` RTL/LTR switching, and an official multi-DPI Windows icon (`src/Cclean.Portable/Assets/cclean.ico`).
+- **C-Clean Portable / Desktop App (`C-Clean-Portable.exe` / installed `CClean.exe`):** Native WPF (`net10.0-windows`) dual-mode cleaner that boots directly from USB with zero `%TEMP%\.net` extraction on `C:\` (even with 0 bytes free on `C:\`) or runs installed per-user with zero-RAM `--background-check` disk monitoring. Features a simple-first **1-Click Smart Clean** Hero flow, an open-browser retry tip across 7 browsers, zero-regret **Safe Advanced Options**, a read-only **Where Did My Space Go?** view (`RootCauseDoctor` + `SmartSpaceInspector`), an internal-drive **Dev Cache Relocator** with USB bus exclusion, live bilingual `عربي | EN` RTL/LTR switching, and a multi-DPI Windows icon (`src/Cclean.Portable/Assets/cclean.ico`).
+- **Standalone Offline Installer (`C-Clean-Setup.exe` / `Uninstall-CClean.exe`):** Zero-UAC per-user WPF setup (`src/Cclean.Installer`) embedding `CClean.exe`, creating native COM `IShellLinkW` shortcuts, registering `HKCU` Apps & Features uninstall metadata, configuring the silent `CClean-AutoHealthCheck` scheduled task, and supporting atomic install rollback and data-preserving uninstall.
+- **Laptop Care Suite Installer (`Laptop-Care-Suite-Setup.exe`):** Bilingual (`عربي | EN`) 100% offline, zero-UAC WPF 1-click orchestrator (`src/Cclean.SuiteInstaller`) installing **C-Clean (`v4.1.0`)** and/or **Battery Doctor (`v2.0.0`)** from staged USB payloads.
 - **C-Clean CLI (`cclean.exe`):** Scriptable `.NET 10` (`net10.0`) disk-hygiene and drift-detection CLI backed by SQLite (`Microsoft.Data.Sqlite` `10.0.16` in WAL mode) and source-generated `System.Text.Json`.
 
-Both frontends enforce the same immutable path denylist (`HardProtectedPaths`), Win32 reparse-point and cloud-placeholder defenses (`PathGuard`, `WindowsFileSystemBoundary`), and pre-delete TOCTOU checks (`PlanExecutor`).
+All cleanup paths enforce the same immutable path denylist (`HardProtectedPaths`), Win32 reparse-point and cloud-placeholder defenses (`PathGuard`, `WindowsFileSystemBoundary`), and pre-delete TOCTOU checks (`PlanExecutor`).
 
-## What's New in v4
+## What's New in v4.1
 
-- **Official Multi-DPI Icon & Matching Vector Logo:** Embedded 7-frame 32-bit RGBA PNG `.ico` (`16, 24, 32, 48, 64, 128, 256` px) at `src/Cclean.Portable/Assets/cclean.ico`, generated reproducibly by `scripts/generate-icon.py` and paired with the pure-XAML `BrandLogoDrawingImage` vector logo in `src/Cclean.Portable/Themes/DarkTheme.xaml`.
-- **Simple-First 1-Click Smart Clean UX:** Default Hero screen with one emerald **1-Click Smart Clean / تنظيف ذكي بضغطة واحدة** CTA running Scan -> Safe Clean (`IsSmartCleanSafe` categories only) with a live `mm:ss` elapsed timer and `Cancel` button, finishing on a Before/After free-space summary card.
-- **Open-Browser Friendly Retry Tip:** Running browsers (`chrome`, `msedge`, `brave`, `firefox`) are skipped without interrupting cleanup and surfaced in an inline Summary banner with estimated reclaimable space and a one-click **Clean Browser Cache Now** retry action once closed.
-- **Zero-Regret Safe Advanced Options:**
-  - **Zero Medium-Confidence Heuristics:** `HeuristicCacheDiscovery` matches only High-Confidence pure regenerable cache leaves (up to depth `7`, `>= 20 MB`, including `*-updater\pending`); generic `Cache` / `Caches` directories are never offered for deletion.
-  - **Smart `C:\` Recycle Bin Safety Guard:** Excluded from 1-Click Smart Clean. Provides an optional **Older Than 30 Days Only** (`recycle-bin-aged`) checkbox powered by `$I` v1/v2 metadata inspection (`RecycleBinAgedService`) plus a separate manual **Full `C:\` Recycle Bin Empty** card with **Open Recycle Bin** (`explorer.exe shell:RecycleBinFolder`) and a confirmation preview showing item count, size, and up to 5 most recently deleted filenames.
-  - **Reversible Windows Hibernation Toggle:** Supports both `powercfg.exe -h off` and `powercfg.exe -h on` in Admin Mode with clear zero-personal-data-loss messaging.
-  - **Cancelable System Maintenance & Zero Registry Residue:** `WindowsPortableActionRunner` kills spawned child process trees (`dism.exe`, `cleanmgr.exe`, `reg.exe`, `powercfg.exe`) immediately on cancellation, and `Windows.old` cleanup deletes its temporary `StateFlags0099` registry value inside a `finally` block using `CancellationToken.None`.
-- **Read-Only "Where Did My Space Go?" View:** Combines `RootCauseDoctor` banners and `SmartSpaceInspector` (`>= 1 GB`) cards in the `Space Insights` tab with zero delete checkboxes and safe **Open Folder** actions.
-- **Core Engine Precision Upgrades:** `4000 ms` fail-closed Restart Manager timeout (`WindowsRestartManagerBoundary.DefaultRestartManagerTimeout`) for slow HDD resilience, depth-`7` / `20 MB` High-Confidence heuristic discovery, and unlimited-age (`>= 2h`) confirmed-empty temp orphan flood detection deduplicated against `temp-files`.
+- **0-Byte-Free `C:\` USB Boot & Release Bundle:** `scripts/publish-usb.ps1` publishes with `IncludeNativeLibrariesForSelfExtract=false` and `IncludeAllContentForSelfExtract=false` (keeping native DLLs co-located beside `C-Clean-Portable.exe` for zero `%TEMP%\.net` extraction on `C:\`), writes `portable.marker`, and generates `dist\C-Clean-Portable-v4.1.0-win-x64.zip` plus a `.sha256` checksum (disable with `-SkipZip`).
+- **Dual-Mode Runtime & Zero-RAM `--background-check`:** `PortableStorageManager.CreateAutoDetected` automatically switches between **Portable USB Mode** (`portable.marker` or `C-Clean-Data` beside the executable) and **Installed Desktop Mode** (`%LOCALAPPDATA%\CClean\` storing `cclean.db`, `settings.json`, and `logs\`, displaying the `Installed Mode` / `الوضع المثبت` header badge). Headless `--background-check` (`BackgroundHealthCheckService`) records lightweight read-only SQLite snapshots and triggers bilingual Win32 tray notifications (`Shell_NotifyIconW` via `WindowsTrayNotificationBoundary`) when `C:\` free space drops below `< 15 GB` or `< 10%`, or when tracked cache/temp folders grow by `>= 5 GB` — deleting zero files and exiting immediately.
+- **Field Hardening:**
+  - **Single-Instance Guard (`SingleInstanceGuard`):** Named mutex `Local\C-Clean-Portable-SingleInstance-v4` prevents duplicate GUI windows, activates the existing window (`WindowsForegroundWindowActivator`), and waits up to `3500 ms` during elevated relaunch handoff.
+  - **Split-Account UAC Profile Preservation (`TargetUserProfileResolver`):** One-click **Restart as Administrator** passes `--target-profile` and `--target-sid`, validated strictly in Admin Mode against non-reparse/non-cloud direct `C:\Users\<name>` directories and local/domain (`S-1-5-21-*`) or Microsoft Entra ID (`S-1-12-1-*`) SIDs so standard-user caches and `$Recycle.Bin\<SID>` remain targeted after elevating with a separate admin account.
+  - **Expanded Browser Support & Protection (21 Categories):** Added **Opera Stable** (`browser-opera`), **Opera GX Stable** (`browser-opera-gx`, including `System Cache\Cache_Data`), and **Vivaldi** (`browser-vivaldi`) to the 15 `IsSmartCleanSafe` categories, protected `%APPDATA%\Opera Software` and `Vivaldi\User Data` in `HardProtectedPaths`, excluded both from heuristic discovery, and added `4.1.0` PE metadata across WPF executables.
+- **Offline Per-User Installer & Laptop Care Suite USB Toolkit:** `scripts/build-installer.ps1` builds standalone `C-Clean-Setup.exe` (`%LOCALAPPDATA%\Programs\CClean\`, `Uninstall-CClean.exe`, `HKCU` Uninstall entry, COM `IShellLinkW` shortcuts, `CClean-AutoHealthCheck` task), and `scripts/build-usb-toolkit.ps1` stages the complete offline USB toolkit (`Laptop-Care-Suite-Setup.exe`, `Installers\`, `Portable\`, and bilingual `README-AR-EN.txt`) to `E:\USB-Toolkit\`.
 
 ## Solution Layout
 
-`cclean.sln` organizes the codebase into three source projects and two xUnit (`2.9.3`) test projects (`TreatWarningsAsErrors` and `Nullable` enabled across all projects):
+`cclean.sln` organizes the codebase into five source projects and two xUnit (`2.9.3`) test projects (`TreatWarningsAsErrors` and `Nullable` enabled across all projects):
 
 | Path | Target Framework | Output | Role |
 |---|---|---|---|
-| `src/Cclean.Core/Cclean.Core.csproj` | `net10.0` | `Cclean.Core` | Shared engine: `HardProtectedPaths`, `PathGuard`, `WindowsFileSystemBoundary`, `WindowsRecycleBinBoundary`, `WindowsSystemEnvironmentBoundary`, SQLite `SnapshotStore`, `DriftAnalyzer`, `PlanGenerator`, `PlanExecutor`, `PortableCatalogBuilder`, `PortableCleanupEngine`, `PortableStorageManager`, `LocalizationCatalog`, source-generated `CcleanJsonContext` (reflection serialization disabled, trim analyzer enabled), portable intelligence & safety modules (`HeuristicCacheDiscovery`, `TempClusterLeakDetector`, `RecycleBinAgedService`, `SmartSpaceInspector`, `RootCauseDoctor`, `DevCacheRelocator`), and Win32/system boundaries (`WindowsRestartManagerBoundary`, `WindowsProcessExecutableInspector`, `WindowsStorageDriveInspector`, `WindowsPortableActionRunner`, `WindowsUserEnvironmentBoundary`, `WindowsFileVersionInspector`). |
+| `src/Cclean.Core/Cclean.Core.csproj` | `net10.0` | `Cclean.Core` | Shared engine: `HardProtectedPaths`, `PathGuard`, `WindowsFileSystemBoundary`, `WindowsRecycleBinBoundary`, `WindowsSystemEnvironmentBoundary`, SQLite `SnapshotStore`, `DriftAnalyzer`, `PlanGenerator`, `PlanExecutor`, `PortableCatalogBuilder` (19 definitions), `PortableCleanupEngine` (+2 dynamic categories = 21), dual-mode `PortableStorageManager` (`PortableRuntimeMode`), `TargetUserProfileResolver`, `BackgroundHealthCheckService`, `LocalizationCatalog`, source-generated `CcleanJsonContext` (reflection serialization disabled, trim analyzer enabled), portable intelligence & safety modules (`HeuristicCacheDiscovery`, `TempClusterLeakDetector`, `RecycleBinAgedService`, `SmartSpaceInspector`, `RootCauseDoctor`, `DevCacheRelocator`), and Win32/system boundaries (`WindowsRestartManagerBoundary`, `WindowsProcessExecutableInspector`, `WindowsStorageDriveInspector`, `WindowsPortableActionRunner`, `WindowsUserEnvironmentBoundary`, `WindowsFileVersionInspector`, `INotificationBoundary`). |
 | `src/Cclean.Cli/Cclean.Cli.csproj` | `net10.0` | `cclean.exe` | CLI frontend (`scan`, `drift`, `plan`, `apply`). Copies root `cclean.config.json` with `CopyToOutputDirectory="PreserveNewest"`. |
-| `src/Cclean.Portable/Cclean.Portable.csproj` | `net10.0-windows` (`UseWPF=true`) | `C-Clean-Portable.exe` | Native WPF portable USB cleaner UI (`MainWindow.xaml`, `Themes/DarkTheme.xaml` with `BrandLogoDrawingImage`, `MainViewModel`, `CategoryCardViewModel`, `DiscoveredSubItemViewModel`, `SpaceInsightViewModel`, `HealthDiagnosticViewModel`, `WpfUserConfirmationPrompt`, `LocalizationService`), embedding `Assets\cclean.ico` as `<ApplicationIcon>` and WPF `<Resource>`. Reflection JSON serialization disabled; zero WebView2/Edge dependency. |
-| `tests/Cclean.Tests/Cclean.Tests.csproj` | `net10.0` | Test assembly | Core and CLI xUnit suites covering junction escapes, TOCTOU swaps, cloud placeholders, locked files, browser/consumer safety, `C:\`-scoped and `$I`/`$R` aged Recycle Bin cleanup, High-Confidence heuristic discovery and temp-cluster leaks, Space Insights and Root-Cause Doctor, Dev Cache Relocator USB exclusion, multi-machine config, drift/WSL, and portable storage/localization. |
-| `tests/Cclean.Portable.Tests/Cclean.Portable.Tests.csproj` | `net10.0-windows` (`UseWPF=true`) | Test assembly | WPF xUnit suites covering multi-DPI `.ico` and embedded pack-URI branding integrity (`BrandingIconTests`), v4 1-Click Smart Clean, browser retry banner, aged vs. full Recycle Bin preview, reversible hibernation toggle, live elapsed timer, `FlowDirection` RTL/LTR switching, and portable UI workflows. |
+| `src/Cclean.Portable/Cclean.Portable.csproj` | `net10.0-windows` (`UseWPF=true`) | `C-Clean-Portable.exe` | Native WPF portable/desktop cleaner (`App.xaml.cs` with `PortableStartupOptions`, `SingleInstanceGuard`, `WindowsTrayNotificationBoundary`, `MainWindow.xaml`, `Themes/DarkTheme.xaml` with `BrandLogoDrawingImage`, `MainViewModel`, `CategoryCardViewModel`, `DiscoveredSubItemViewModel`, `SpaceInsightViewModel`, `HealthDiagnosticViewModel`, `WpfUserConfirmationPrompt`, `LocalizationService`), embedding `Assets\cclean.ico` and `4.1.0` PE metadata. Reflection JSON serialization disabled; zero WebView2/Edge dependency. |
+| `src/Cclean.Installer/Cclean.Installer.csproj` | `net10.0-windows` (`UseWPF=true`) | `C-Clean-Setup.exe` | Offline per-user WPF installer and uninstaller (`InstallerEngine`, `InstallerPaths`, `InstallerCliOptions`, `SetupWindow`, `NativeShortcutCreator`, `WindowsUninstallRegistryBoundary`, `WindowsScheduledTaskBoundary`, `EmbeddedPayloadProvider`). Embeds `CClean.exe` (`Cclean.Installer.Payload.CClean.exe`) when built via `scripts/build-installer.ps1` and copies itself to `Uninstall-CClean.exe` on install. |
+| `src/Cclean.SuiteInstaller/Cclean.SuiteInstaller.csproj` | `net10.0-windows` (`UseWPF=true`) | `Laptop-Care-Suite-Setup.exe` | Offline bilingual (`عربي \| EN`) WPF 1-click suite installer for C-Clean (`v4.1.0`) and Battery Doctor (`v2.0.0`) (`SuiteInstallerEngine`, `WindowsSuiteProcessRunner`, `SuiteCliOptions`, `SuiteViewModel`, `SuiteLocalizationCatalog`, `SuiteLocalizationService`, `SuiteWindow`). |
+| `tests/Cclean.Tests/Cclean.Tests.csproj` | `net10.0` | Test assembly | Core and CLI xUnit suites covering junction escapes, TOCTOU swaps, cloud placeholders, locked files, Chromium/Firefox/Opera/Opera GX/Vivaldi browser safety, split-account `TargetUserProfileResolver` & elevated profile overrides (`BrowserAndProfileV41Tests`), dual-mode storage & read-only `BackgroundHealthCheckService` alerts (`DualModeAndBackgroundCheckTests`), consumer safety, `C:\`-scoped and `$I`/`$R` aged Recycle Bin cleanup, High-Confidence heuristic discovery and temp-cluster leaks, Space Insights and Root-Cause Doctor, Dev Cache Relocator USB exclusion, multi-machine config, drift/WSL, and portable storage/localization. |
+| `tests/Cclean.Portable.Tests/Cclean.Portable.Tests.csproj` | `net10.0-windows` (`UseWPF=true`) | Test assembly | WPF xUnit suites (`BrandingIconTests`, `PortableUiLocalizationAndViewModelTests`, `PortableV3UiTests`, `PortableV4UiTests`, `FieldHardeningAndInstallerTests`, `SuiteInstallerTests`) covering multi-DPI `.ico` and embedded pack-URI branding integrity, 1-Click Smart Clean, browser retry banner, aged vs. full Recycle Bin preview, reversible hibernation toggle, live elapsed timer, `FlowDirection` RTL/LTR switching, single-instance guard & `PortableStartupOptions`, per-user `Cclean.Installer` lifecycle/rollback, and bilingual `Cclean.SuiteInstaller` orchestration. |
 
 Repository root utilities and configuration:
 
 - `scripts/generate-icon.py`: Reproducibly generates the 7-frame multi-DPI `src/Cclean.Portable/Assets/cclean.ico` asset.
-- `scripts/publish-usb.ps1`: Builds and packages `C-Clean-Portable.exe` and its `C-Clean-Data\logs\` folder for USB deployment.
+- `scripts/publish-usb.ps1`: Publishes the zero-extraction Portable USB bundle (`C-Clean-Portable.exe`, co-located native DLLs, `portable.marker`, `C-Clean-Data\logs\`) and optional release `.zip` + `.sha256` checksum.
+- `scripts/build-installer.ps1`: Stages self-contained `CClean.exe` and builds standalone offline `C-Clean-Setup.exe`.
+- `scripts/build-usb-toolkit.ps1`: Builds and stages the unified offline Laptop Care Suite USB toolkit (`Laptop-Care-Suite-Setup.exe`, `Installers\`, `Portable\`, and bilingual `README-AR-EN.txt`).
 - `cclean.config.json`: Default multi-machine configuration file bundled with `Cclean.Cli`.
 
 ## Prerequisites
 
-- **Runtime OS:** Windows. Native safety, lock-inspection, Recycle Bin SID, drive-bus, and system boundaries invoke Win32 APIs directly:
+- **Runtime OS:** Windows. Native safety, lock-inspection, Recycle Bin SID, drive-bus, single-instance, tray-notification, shortcut, and system boundaries invoke Win32/COM APIs directly:
   - `kernel32.dll`: `GetFileAttributesW`, `GetFileAttributesExW`, `CreateFileW`, `GetFinalPathNameByHandleW`, `GetLongPathNameW` (`NativePathMethods` / `WindowsFileSystemBoundary`; `CreateFileW` also used by `WindowsStorageDriveInspector`); `GetCurrentProcess`, `CloseHandle` (`WindowsSystemEnvironmentBoundary`, `WindowsProcessExecutableInspector`, `RecycleBinAgedService`); `LocalFree` (`RecycleBinAgedService`); `OpenProcess` (`PROCESS_QUERY_LIMITED_INFORMATION` `0x1000`) and `QueryFullProcessImageNameW` (`WindowsProcessExecutableInspector`); `DeviceIoControl` with `IOCTL_STORAGE_QUERY_PROPERTY` (`0x002D1400`, `StorageDeviceProperty`) (`WindowsStorageDriveInspector`).
   - `advapi32.dll`: `OpenProcessToken`, `GetTokenInformation` (elevation check in `WindowsSystemEnvironmentBoundary` and `TokenUser` SID lookup in `RecycleBinAgedService`), `ConvertSidToStringSidW` (`RecycleBinAgedService`), `OpenSCManagerW`, `OpenServiceW`, `QueryServiceStatus`, `CloseServiceHandle` (read-only `wuauserv` check in `WindowsSystemEnvironmentBoundary`).
-  - `shell32.dll`: `SHQueryRecycleBinW`, `SHEmptyRecycleBinW` (strictly scoped to `C:\`) (`WindowsRecycleBinBoundary`).
+  - `user32.dll`: `FindWindowW`, `IsIconic`, `ShowWindow`, `SetForegroundWindow` (`WindowsForegroundWindowActivator` in `SingleInstanceGuard`); `CreateWindowExW`, `DestroyWindow`, `LoadIconW`, `DestroyIcon` (`WindowsTrayNotificationBoundary`).
+  - `shell32.dll`: `SHQueryRecycleBinW`, `SHEmptyRecycleBinW` (strictly scoped to `C:\`) (`WindowsRecycleBinBoundary`); `ExtractIconExW`, `Shell_NotifyIconW` (`WindowsTrayNotificationBoundary`).
   - `rstrtmgr.dll`: `RmStartSession`, `RmRegisterResources`, `RmGetList`, `RmEndSession` (`WindowsRestartManagerBoundary`, fail-closed `4000 ms` timeout).
+  - **Windows Shell COM & Task Scheduler (`Cclean.Installer`):** `IShellLinkW` + `IPersistFile` (`NativeShortcutCreator`, zero PowerShell/`WScript.Shell` dependency) and `schtasks.exe` (`WindowsScheduledTaskBoundary`).
 - **Target PCs (published binaries):** No `.NET` runtime installation and no WebView2/Edge runtime required when published self-contained for `win-x64`.
 - **Build from source:** .NET 10 SDK (`net10.0` and `net10.0-windows` WPF targeting).
 - **Regenerating the icon (optional):** Python 3 with Pillow (`PIL`).
 
-## Portable USB Cleaner (`C-Clean-Portable.exe`)
+## Portable & Desktop App (`C-Clean-Portable.exe` / `CClean.exe`)
 
-`src/Cclean.Portable` compiles to a native WPF single-file executable (`AssemblyName`: `C-Clean-Portable`) designed to run directly off a USB flash drive on any Windows PC without installation or configuration files.
+`src/Cclean.Portable` compiles to a native WPF executable (`AssemblyName`: `C-Clean-Portable`, version `4.1.0`) that runs in either **Portable USB Mode** directly from a flash drive or **Installed Desktop Mode** when deployed as `%LOCALAPPDATA%\Programs\CClean\CClean.exe` by `C-Clean-Setup.exe`.
 
-### Official Branded Icon & Vector Logo
+### Official Branded Icon, Vector Logo & PE Metadata
 
 - **Multi-DPI `.ico` Asset (`src/Cclean.Portable/Assets/cclean.ico`):** Contains 7 32-bit RGBA PNG frames (`16, 24, 32, 48, 64, 128, 256` px) rendered at `4x` supersampling with transparent rounded corners.
-- **Build & Window Integration (`src/Cclean.Portable/Cclean.Portable.csproj`, `MainWindow.xaml`):**
+- **Build, Window & PE Integration (`src/Cclean.Portable/Cclean.Portable.csproj`, `MainWindow.xaml`):**
   - `<ApplicationIcon>Assets\cclean.ico</ApplicationIcon>` embeds the executable icon for Windows Explorer, taskbar, and Alt+Tab.
   - `<Resource Include="Assets\cclean.ico" />` embeds the WPF pack resource (`pack://application:,,,/C-Clean-Portable;component/Assets/cclean.ico`) bound to `MainWindow.Icon`.
+  - Embeds standard PE version metadata (`Version`/`InformationalVersion`: `4.1.0`, `AssemblyVersion`/`FileVersion`: `4.1.0.0`, `Product`: `C-Clean Portable`, `Company`: `Fady Ashraf`, `Description`: `Portable Zero-Footprint Windows Disk Cleaner and Space Inspector`).
 - **In-App Vector Logo (`src/Cclean.Portable/Themes/DarkTheme.xaml`):** `BrandLogoDrawingImage` reproduces the dark-navy squircle, emerald-to-cyan shield, checkmark, and 4-point clean-spark star in pure XAML for the header bar and Hero screen (pinned to `FlowDirection="LeftToRight"`).
 - **Reproducible Regeneration (`scripts/generate-icon.py`):**
 
@@ -75,11 +81,11 @@ python scripts/generate-icon.py --out .\tmp\cclean.ico
 Run from the repository root in PowerShell:
 
 ```powershell
-# Default output: .\dist\C-Clean-USB (Release, self-contained win-x64 single-file)
+# Default output: .\dist\C-Clean-USB plus .\dist\C-Clean-Portable-v4.1.0-win-x64.zip (+ .sha256)
 .\scripts\publish-usb.ps1
 
-# Package directly to a mounted USB drive
-.\scripts\publish-usb.ps1 -OutputDir E:\C-Clean-USB
+# Package directly to a mounted USB drive without creating a ZIP archive
+.\scripts\publish-usb.ps1 -OutputDir E:\C-Clean-USB -SkipZip
 
 # Build Debug or preserve existing top-level .exe/.pdb/.dll files in OutputDir
 .\scripts\publish-usb.ps1 -OutputDir .\dist\C-Clean-USB -Configuration Debug -SkipClean
@@ -89,9 +95,10 @@ Script parameters:
 
 | Flag | Default | Description |
 |---|---|---|
-| `-OutputDir <path>` | `<repo-root>\dist\C-Clean-USB` | Target directory for the USB package. Rejects empty/whitespace values or paths pointing to an existing file. |
+| `-OutputDir <path>` | `<repo-root>\dist\C-Clean-USB` | Target directory for the USB package. Rejects empty/whitespace values, paths pointing to an existing file, or a drive root unless `-SkipZip` is set. |
 | `-Configuration <name>` | `Release` | MSBuild configuration passed to `dotnet publish -c`. |
 | `-SkipClean` | Off (`$false`) | Skips removing existing top-level `.exe`, `.pdb`, and `.dll` files in `-OutputDir` before publishing. When omitted, only those top-level binary extensions are cleared; an existing `C-Clean-Data\` directory is preserved. |
+| `-SkipZip` | Off (`$false`) | Skips generating the sibling release archive (`C-Clean-Portable-v<Version>-win-x64.zip`) and `.sha256` checksum file in the parent directory of `-OutputDir`. |
 
 Under the hood, `scripts/publish-usb.ps1` runs:
 
@@ -99,44 +106,81 @@ Under the hood, `scripts/publish-usb.ps1` runs:
 dotnet publish src\Cclean.Portable\Cclean.Portable.csproj `
   -c <Configuration> -r win-x64 --self-contained true `
   -p:PublishSingleFile=true `
-  -p:IncludeNativeLibrariesForSelfExtract=true `
+  -p:IncludeNativeLibrariesForSelfExtract=false `
+  -p:IncludeAllContentForSelfExtract=false `
   -p:EnableCompressionInSingleFile=true `
   -p:DebugType=none `
   -p:DebugSymbols=false `
   -o <OutputDir>
 ```
 
+Keeping `IncludeNativeLibrariesForSelfExtract=false` and `IncludeAllContentForSelfExtract=false` leaves the `.NET`/WPF native DLLs co-located inside `<OutputDir>` instead of extracting them into `%TEMP%\.net` on `C:\`, allowing `C-Clean-Portable.exe` to boot even when `C:\` has `0` bytes free. The script also writes a 0-byte `portable.marker` file beside `C-Clean-Portable.exe`, creates `C-Clean-Data\logs\`, and (unless `-SkipZip`) creates `C-Clean-Portable-v4.1.0-win-x64.zip` + `C-Clean-Portable-v4.1.0-win-x64.zip.sha256` (reading `<Version>` from `Cclean.Portable.csproj`).
+
 Resulting USB folder layout:
 
 ```text
 <OutputDir>\
 ├── C-Clean-Portable.exe
+├── *.dll                                  # Co-located native DLLs (zero C:\ %TEMP% extraction)
+├── portable.marker                        # Forces Portable USB Mode
 └── C-Clean-Data\
     ├── settings.json                      # Created when toggling language (schemaVersion: 1)
     └── logs\
         └── audit-<yyyyMMdd-HHmmss>.json   # Created after each cleanup run (schemaVersion: 1)
 ```
 
-Copy the entire `<OutputDir>` folder to a USB drive and double-click `C-Clean-Portable.exe` on any guest Windows machine.
+Copy the entire `<OutputDir>` folder (including the co-located `.dll` files and `portable.marker`) to a USB drive and double-click `C-Clean-Portable.exe` on any guest Windows machine.
 
-### Portable State, Read-Only USB Fallback & Action Boundaries
+### Dual-Mode Runtime, Startup CLI Flags & Single-Instance Guard
 
-`PortableStorageManager` anchors all portable state to the directory containing the running executable (`Environment.ProcessPath`, falling back to `AppContext.BaseDirectory`):
+#### Dual-Mode Storage Auto-Detection (`PortableStorageManager` / `PortableRuntimeMode`)
 
-- **Preferences:** `./C-Clean-Data/settings.json` (`PortableSettings` JSON: `schemaVersion: 1`, `languageCode: "en" | "ar"`).
-- **Cleanup Audit Logs:** `./C-Clean-Data/logs/audit-<yyyyMMdd-HHmmss>.json` (`PortableCleanAuditReport` JSON, UTF-8 without BOM; appends `-1`, `-2`, ... on timestamp collisions; written after both standard/smart cleanups and manual full Recycle Bin empty runs).
-- **Read-Only USB Fallback:** If the USB drive is write-protected or denies writes (`UnauthorizedAccessException` or `IOException`), `TrySaveSettings` and `TrySaveAuditReport` fall back to in-memory storage (`IsReadOnlyFallback = true`), switch the header badge to `Read-Only USB (Zero Host Writes)` / `فلاشة للقراءة فقط (دون كتابة على الجهاز)`, and write nothing to `C:\` or the guest PC for portable state or audit logs.
+`PortableStorageManager.CreateAutoDetected` resolves the runtime mode from the directory containing the running executable (`Environment.ProcessPath`, falling back to `AppContext.BaseDirectory`):
+
+| Mode (`PortableRuntimeMode`) | Activation Condition | Data Directory & Files | Header Badge |
+|---|---|---|---|
+| `PortableUsb` | `portable.marker` exists OR `C-Clean-Data` exists beside the executable (and `--data-dir` is not set). | `<exe-dir>\C-Clean-Data\` (`settings.json`, `logs\audit-<yyyyMMdd-HHmmss>.json`, optional `cclean.db`). Falls back to in-memory storage on write-protected media (`IsReadOnlyFallback = true`) with zero guest-PC writes. | `USB Portable Mode` / `وضع الفلاشة المحمول` (or `Read-Only USB (Zero Host Writes)` / `فلاشة للقراءة فقط (دون كتابة على الجهاز)` when read-only) |
+| `InstalledDesktop` | Neither `portable.marker` nor `C-Clean-Data` exists beside the executable, OR `--data-dir <path>` is passed explicitly. | `%LOCALAPPDATA%\CClean\` (or `<explicit-data-dir>`) storing `cclean.db`, `settings.json` (`schemaVersion: 1`, `languageCode: "en" \| "ar"`), and `logs\audit-<yyyyMMdd-HHmmss>.json`. | `Installed Mode` / `الوضع المثبت` |
+
 - **Controlled External Command Boundary (`IPortableActionRunner` vs `NoOpToolCommandRunner`):** `PlanExecutor` inside `PortableCleanupEngine` and `DevCacheRelocator` wires `NoOpToolCommandRunner`, so file-rule cleanup plans never run arbitrary CLI tool commands. Explicit opt-in actions, diagnostics, and Explorer inspection invoke bounded, cancelable commands via `IPortableActionRunner` (`WindowsPortableActionRunner`, wired by `PortableEngineV3Boundaries.CreateWindowsDefaults` in `App.xaml.cs`):
   - **Cancelable elevated Windows maintenance tools:** `reg.exe` (`add` + guaranteed `finally` `delete` of `StateFlags0099`, 15s timeout) and `cleanmgr.exe /sagerun:99` (15m timeout) for `windows-old`; `dism.exe /Online /Cleanup-Image /StartComponentCleanup` (15m timeout) for `dism-winsxs`; confirmation-gated `powercfg.exe -h off` and reversible `powercfg.exe -h on` (30s timeout). On cancellation or timeout, `WindowsPortableActionRunner` terminates the spawned child process tree (`Process.Kill(entireProcessTree: true)`).
   - **Optional read-only Docker diagnostic:** `docker ps -a` / `docker inspect` (2s timeout) in `RootCauseDoctor`; silently skipped when Docker is absent or stopped.
   - **Opt-in Dev Cache Relocator:** persists 4 User-scope environment variables (`WindowsUserEnvironmentBoundary`) and attempts a non-fatal `npm config set cache "<path>"` (10s timeout).
   - **Safe Explorer inspection:** user-triggered `explorer.exe` via `TryOpenFolder` (rejecting UNC paths, relative `.`/`..` segments, quotes, and control characters) and `TryOpenRecycleBin` (`explorer.exe shell:RecycleBinFolder`).
 
-### Guest Machine Auto-Detection & Optional Elevation
+#### Startup CLI Flags (`PortableStartupOptions`)
+
+`C-Clean-Portable.exe` / `CClean.exe` parses startup options case-insensitively (value flags accept `--flag <value>` or `--flag=<value>`):
+
+| Flag | Mode | Behavior & Exit Code |
+|---|---|---|
+| `--smoke-test` | Headless | Verifies `PortableStorageManager.CreateAutoDetected`, English/Arabic `LocalizationCatalog` parity, and system drive resolution without opening a window or acquiring the single-instance mutex. Exits `0` if healthy, `1` otherwise. |
+| `--background-check` | Headless | Runs a strictly read-only `BackgroundHealthCheckService` check (zero deletions, zero window, no GUI mutex), persists a snapshot to `cclean.db`, shows a bilingual Win32 notification only on threshold breach, and exits immediately (`0` on success or non-fatal I/O/permission/Win32 errors, `1` on unexpected failures). |
+| `--data-dir <path>` | GUI / Headless | Overrides the data directory (forcing `InstalledDesktop` mode storing `cclean.db`, `settings.json`, and `logs\` inside `<path>`). |
+| `--target-profile <path>` | GUI (Admin only) | Preserves the original standard user's `USERPROFILE`, `LOCALAPPDATA`, `APPDATA`, and `TEMP`/`TMP` after split-account UAC elevation. Validated by `TargetUserProfileResolver`; silently ignored when unelevated. |
+| `--target-sid <sid>` | GUI (Admin only) | Pairs with `--target-profile` to target `C:\$Recycle.Bin\<sid>` in `RecycleBinAgedService.CreateForTargetUserSid`. Accepts local/domain (`S-1-5-21-*`) and Microsoft Entra ID (`S-1-12-1-*`) SIDs with at least 4 trailing sub-authorities. |
+
+#### Zero-RAM Headless `--background-check` (`BackgroundHealthCheckService`)
+
+- **Strictly read-only & time-bounded (zero file deletions):** Queries system drive free space and measures tracked folders within a hard **`5 s`** wall-clock budget (`DefaultScanTimeBudget`, with fair per-root time slicing), up to **`10,000`** entries per root (`DefaultMaxVisitedEntriesPerRoot`) and **`25,000`** entries total (`DefaultMaxTotalVisitedEntries`), skipping reparse points and cloud placeholders across `%TEMP%`, `%WINDIR%\Temp`, `%APPDATA%\Opera Software`, and 15 `%LOCALAPPDATA%` cache/temp paths (`Temp`, `CrashDumps`, `Microsoft\Windows\WER`, `Google\Chrome\User Data`, `Microsoft\Edge\User Data`, `BraveSoftware\Brave-Browser\User Data`, `Opera Software`, `Vivaldi\User Data`, `Mozilla\Firefox\Profiles`, `NVIDIA`, `AMD`, `D3DSCache`, `NuGet\v3-cache`, `npm-cache`, `pip\cache`).
+- **Lightweight SQLite drift tracking:** Persists a `source = "background-check"` (`MaxDepth = 1`) snapshot into `cclean.db` via `SnapshotStore` and compares against the latest prior complete snapshot for `(MachineName, RootPath)`. When a scan reaches its time or entry budget (`ScanTruncated = true`), it persists `source = "background-check-partial"` and suppresses drift-delta alerts to prevent cold-cache false positives while still evaluating exact O(1) low-free-space alerts. If storage is read-only or inaccessible, it degrades gracefully to drive-space evaluation.
+- **Alert thresholds & native tray balloons:** Triggers a bilingual notification via `WindowsTrayNotificationBoundary` (`Shell_NotifyIconW` on a temporary hidden `HWND_MESSAGE` window, tearing down after a `250 ms` shell registration delay so zero tray daemon stays resident in RAM) when either:
+  - Free space on `C:\` is **`< 15 GB`** (`DefaultLowFreeSpaceBytes`) **or** **`< 10%`** (`DefaultLowFreeSpacePercent`), or
+  - Tracked temp/cache total grew by **`>= 5 GB`** (`DefaultDriftGrowthAlertBytes`) since the previous snapshot.
+
+#### Single-Instance Guard & Elevation Handoff (`SingleInstanceGuard`)
+
+- Interactive GUI launches acquire named kernel mutex `Local\C-Clean-Portable-SingleInstance-v4`.
+- If a primary instance already owns the mutex (including an elevated primary instance restricting ACLs with `UnauthorizedAccessException`), the duplicate launch finds `"C-Clean Portable"` (`FindWindowW`), restores it if minimized (`IsIconic` -> `ShowWindow`), brings it to the foreground (`SetForegroundWindow`), and exits `0`.
+- During one-click **Restart as Administrator**, the elevated relaunch receives `--target-profile` and waits up to **`3500 ms`** (`ElevationHandoffMutexTimeout`) while the unelevated instance releases its mutex on `RequestShutdown`.
+
+### Guest Machine Auto-Detection, Optional Elevation & Split-Account UAC
 
 - **Automatic Environment Resolution:** `WindowsSystemEnvironmentBoundary` resolves the guest system drive from `Environment.SystemDirectory` (falling back to `C:\`), reads live capacity via `DriveInfo`, and builds rules and insights dynamically from active environment variables (`USERPROFILE`, `LOCALAPPDATA`, `APPDATA`, `TEMP`/`TMP`, `WINDIR`/`SystemRoot`, `ProgramData`/`ALLUSERSPROFILE`, plus `ProgramFiles`/`ProgramFiles(x86)` for Space Insights and Doctor checks) with zero machine-specific config.
 - **Standard Mode by Default:** Launches without requiring a UAC prompt, cleaning user-scoped temporary files, temp cluster leaks, crash reports, browser/app/GPU/creator/high-confidence discovered caches, and optional aged/full `C:\` Recycle Bin, developer caches, or confirmed empty root orphan folders.
-- **Optional One-Click Elevation:** When unelevated, the header shows **Restart as Administrator** (`ElevateCommand` -> `WindowsElevationLauncher.TryRestartElevated`, relaunching `Environment.ProcessPath` with `UseShellExecute = true` and `Verb = "runas"`). Running elevated unlocks `%WINDIR%\Temp`, `%ProgramData%\Microsoft\Windows\WER`, **Windows Update Download Cache** (`windows-update-cache`), and opt-in elevated actions: **Previous Windows Installation** (`windows-old`), **DISM WinSxS Safe Trim** (`dism-winsxs`), and the reversible **Windows Hibernation** toggle (`powercfg.exe -h off` / `-h on`). If the UAC prompt is cancelled (Win32 error `1223`), the window stays open in Standard Mode with an inline status notice.
+- **Optional One-Click Elevation & Split-Account UAC Preservation:** When unelevated, the header shows **Restart as Administrator** (`ElevateCommand` -> `WindowsElevationLauncher.TryRestartElevated`), relaunching `Environment.ProcessPath` with `UseShellExecute = true`, `Verb = "runas"`, and `--target-profile "<USERPROFILE>"` + `--target-sid "<SID>"`. Running elevated unlocks `%WINDIR%\Temp`, `%ProgramData%\Microsoft\Windows\WER`, **Windows Update Download Cache** (`windows-update-cache`), and opt-in elevated actions: **Previous Windows Installation** (`windows-old`), **DISM WinSxS Safe Trim** (`dism-winsxs`), and the reversible **Windows Hibernation** toggle (`powercfg.exe -h off` / `-h on`).
+  - On split-account PCs (where a standard user authenticates UAC with a separate administrator account), `TargetUserProfileResolver.TryValidate` verifies the passed profile path is a direct, existing, non-reparse, non-cloud child of `<SystemDrive>\Users` (excluding `Default`, `Default User`, `Public`, `All Users`, `DefaultAppPool`, `WDAGUtilityAccount`) whose `GetFinalPathNameByHandleW` canonical path matches, and validates optional `--target-sid` (`S-1-5-21-*` local/domain or `S-1-12-1-*` Entra ID). When valid and elevated, `WindowsSystemEnvironmentBoundary` and `RecycleBinAgedService.CreateForTargetUserSid` continue targeting the original standard user's caches and `C:\$Recycle.Bin\<SID>` instead of the admin account's profile.
+  - If the UAC prompt is cancelled (Win32 error `1223`), the window stays open in Standard Mode with an inline status notice.
 
 ### Simple-First 1-Click UX, Safe Advanced Options & Bilingual `عربي | EN` Switcher
 
@@ -145,21 +189,21 @@ Copy the entire `<OutputDir>` folder to a USB drive and double-click `C-Clean-Po
   - Clicking **1-Click Smart Clean** runs Scan -> Safe Clean in one flow with a live `mm:ss` elapsed timer (`ElapsedTimeText`) and responsive **Cancel** (`CancelCommand`), selecting only `IsSmartCleanSafe` categories (disposable temp files, temp cluster leaks, crash reports, closed browser caches, common/GPU/creator caches, High-Confidence discovered app caches, and elevated Windows Update cache when idle). It never touches the Recycle Bin, developer caches, `Windows.old`, `DISM`, empty root folders, or hibernation.
   - Secondary links below the CTA open **Safe Advanced Options** (displaying a `+{size} extra available` badge once optional/advanced space is discovered) or jump directly to **Where Did My Space Go?**.
 - **Before/After Summary Card & Open-Browser Friendly Retry Tip (`Summary`):**
-  - Displays total space freed (or an already-clean status), a highlighted Before/After free-space banner (`Free space on C:\ increased from {0} to {1}`), deleted and in-use skipped counts, and the USB audit log path (or read-only USB notice).
-  - If any browser (`chrome`, `msedge`, `brave`, `firefox`) was running during cleanup, it is safely skipped without interrupting the run, and an amber tip banner lists the running browser names and estimated reclaimable bytes alongside a **Clean Browser Cache Now / تنظيف كاش المتصفح الآن** button (`RetryBlockedBrowsersCommand`). Closing the browser and clicking retry cleans the newly unblocked browser caches and merges the freed totals into the summary; if the browser is still open, an inline warning notice prompts the user to close it first.
+  - Displays total space freed (or an already-clean status), a highlighted Before/After free-space banner (`Free space on C:\ increased from {0} to {1}`), deleted and in-use skipped counts, and the saved audit log path (or read-only USB notice).
+  - If any supported browser (`chrome`, `msedge`, `brave`, `vivaldi`, `opera` for Opera/Opera GX, `firefox`) was running during cleanup, it is safely skipped without interrupting the run, and an amber tip banner lists the running browser names and estimated reclaimable bytes alongside a **Clean Browser Cache Now / تنظيف كاش المتصفح الآن** button (`RetryBlockedBrowsersCommand`). Closing the browser and clicking retry cleans the newly unblocked browser caches and merges the freed totals into the summary; if the browser is still open, an inline warning notice prompts the user to close it first.
 - **Safe Advanced Options & Review Tabs (`Review` / `PortableReviewTab`):**
   - **`Safe Cleanup` Tab:** Displays the category checklist (strictly zero Medium-Confidence items, with expandable per-app High-Confidence checkboxes under `smart-discovered-app-caches` and the `Windows.old` amber rollback warning), followed by two dedicated zero-regret manual cards:
     - **Full `C:\` Recycle Bin Empty (Manual Review):** No selection checkbox. Displays total item count, total size, up to 5 most recently deleted original filenames, an **Open Recycle Bin** button (`explorer.exe shell:RecycleBinFolder`), and a confirmation-gated **Empty Recycle Bin Completely** button (default `No`) repeating the item count, size, and up to 5 recent filenames before calling `EmptyRecycleBinFullAsync`.
     - **Windows Hibernation (Reversible):** Admin-gated card explaining that disabling or re-enabling hibernation affects zero personal files, toggling between **Disable Hibernation (`powercfg -h off`)** (confirmation-gated, default `No`) and **Re-enable Hibernation (`powercfg -h on`)**.
   - **`Space Insights` Tab ("Where Did My Space Go?" — Read-Only):** Renders `RootCauseDoctor` diagnostic banners at the top and `SmartSpaceInspector` large-consumer cards (`>= 1 GB`) below with zero delete checkboxes, **Open Folder** actions, and confirmation-gated Admin **Disable Hibernation** on `hiberfil.sys`.
   - **`Dev Cache Relocator` Tab (Auto-Shown):** Appears automatically only when `DevRelocationOpportunity.IsAvailable` is true (`>= 500 MB` of dev caches detected on `C:\` AND at least one verified secondary internal fixed drive with `>= 20 GB` free).
-- **Live Bilingual Switcher & Dynamic RTL/LTR Layout:** Initial language is resolved by `PortableLanguageParser.Resolve` in order: saved `C-Clean-Data/settings.json` -> `CultureInfo.CurrentUICulture.TwoLetterISOLanguageName` -> English (`"en"`). Clicking **`عربي`** or **`EN`** updates `LocalizationService` immediately and persists to `settings.json` when writable. `MainWindow` binds `FlowDirection` to `LocalizationService.RootFlowDirection` (`RightToLeft` / `LeftToRight`), while the brand logo, app title, language toggle, drive root (`C:\`), paths, filenames, elapsed timer, drive selector, percentages, and byte badges stay pinned to `FlowDirection="LeftToRight"`, with Unicode LTR isolate marks (`\u2066...\u2069`) wrapping embedded Latin/numeric tokens in Arabic strings.
+- **Live Bilingual Switcher & Dynamic RTL/LTR Layout:** Initial language is resolved by `PortableLanguageParser.Resolve` in order: saved `settings.json` (in `C-Clean-Data\` for Portable USB Mode or `%LOCALAPPDATA%\CClean\` for Installed Desktop Mode) -> `CultureInfo.CurrentUICulture.TwoLetterISOLanguageName` -> English (`"en"`). Clicking **`عربي`** or **`EN`** updates `LocalizationService` immediately and persists to `settings.json` when writable. `MainWindow` binds `FlowDirection` to `LocalizationService.RootFlowDirection` (`RightToLeft` / `LeftToRight`), while the brand logo, app title, language toggle, drive root (`C:\`), paths, filenames, elapsed timer, drive selector, percentages, and byte badges stay pinned to `FlowDirection="LeftToRight"`, with Unicode LTR isolate marks (`\u2066...\u2069`) wrapping embedded Latin/numeric tokens in Arabic strings.
 
-### Cleanup Catalog (All 18 `PortableCategoryIds`)
+### Cleanup Catalog (All 21 `PortableCategoryIds`)
 
-`PortableCatalogBuilder` (16 catalog definitions) and `PortableCleanupEngine` (adding 2 dynamic discovery categories when findings exist) expose 18 categories (`PortableCategoryIds`). Every file-rule and heuristic-cache category executes through `PlanGenerator` (`PlanTier.Safe`) and `PlanExecutor`, inheriting full `HardProtectedPaths` and TOCTOU verification.
+`PortableCatalogBuilder` (19 catalog definitions) and `PortableCleanupEngine` (adding 2 dynamic discovery categories when findings exist) expose 21 categories (`PortableCategoryIds`): 15 `IsSmartCleanSafe` categories and 6 opt-in/manual-review categories. Every file-rule and heuristic-cache category executes through `PlanGenerator` (`PlanTier.Safe`) and `PlanExecutor`, inheriting full `HardProtectedPaths` and TOCTOU verification.
 
-#### Included in 1-Click Smart Clean & Checked by Default (12 Categories)
+#### Included in 1-Click Smart Clean & Checked by Default (15 Categories)
 
 | Category ID | Targets & Rules | Elevation / Visibility / Live Guards |
 |---|---|---|
@@ -169,6 +213,9 @@ Copy the entire `<OutputDir>` folder to a USB drive and double-click `C-Clean-Po
 | `browser-chrome` | `%LOCALAPPDATA%\Google\Chrome\User Data\<Default\|Profile *>` — strictly the 7 disposable cache leaves: `Cache\Cache_Data`, `Code Cache`, `GPUCache`, `Service Worker\CacheStorage`, `DawnCache`, `DawnGraphiteCache`, `DawnWebGPUCache`. | Hidden when absent (`HideWhenAbsent`). Skipped and marked `BrowserRunning` (triggering the Summary retry tip) if `chrome` is running. |
 | `browser-edge` | `%LOCALAPPDATA%\Microsoft\Edge\User Data\<Default\|Profile *>` — same 7 disposable cache leaves only. | Hidden when absent. Skipped and marked `BrowserRunning` if `msedge` is running. |
 | `browser-brave` | `%LOCALAPPDATA%\BraveSoftware\Brave-Browser\User Data\<Default\|Profile *>` — same 7 disposable cache leaves only. | Hidden when absent. Skipped and marked `BrowserRunning` if `brave` is running. |
+| `browser-vivaldi` | `%LOCALAPPDATA%\Vivaldi\User Data\<Default\|Profile *>` — same 7 disposable cache leaves only. | Hidden when absent. Skipped and marked `BrowserRunning` if `vivaldi` is running. |
+| `browser-opera` | `%LOCALAPPDATA%\Opera Software\Opera Stable` and `%APPDATA%\Opera Software\Opera Stable` (edition root and any `<Default\|Profile *>` child) — strictly the 8 disposable Opera cache leaves: the 7 Chromium cache leaves plus `System Cache\Cache_Data`. | Hidden when absent. Skipped and marked `BrowserRunning` if `opera` is running. |
+| `browser-opera-gx` | `%LOCALAPPDATA%\Opera Software\Opera GX Stable` and `%APPDATA%\Opera Software\Opera GX Stable` (edition root and any `<Default\|Profile *>` child) — same 8 disposable Opera cache leaves (including `System Cache\Cache_Data`). | Hidden when absent. Skipped and marked `BrowserRunning` if `opera` is running. |
 | `browser-firefox` | `%LOCALAPPDATA%\Mozilla\Firefox\Profiles\<profile>\cache2` only. | Hidden when absent. Skipped and marked `BrowserRunning` if `firefox` is running. |
 | `app-caches` | Per-app groups:<br>• `discord`: `%APPDATA%\discord\{Cache\Cache_Data, Code Cache, GPUCache, DawnCache}` (`settings.json` hard-protected)<br>• `spotify`: `%LOCALAPPDATA%\Spotify\Data`<br>• `teams`: Classic `%APPDATA%\Microsoft\Teams\{Cache, Code Cache, GPUCache}` and MSIX `%LOCALAPPDATA%\Packages\MSTeams_8wekyb3d8bbwe\LocalCache\Microsoft\MSTeams\EBWebView\Default\{Cache\Cache_Data, Code Cache, GPUCache}`<br>• `adobe`: `%APPDATA%\Adobe\Common\{Media Cache Files, Media Cache, Peak Files}`<br>• `explorer-thumbnails`: `%LOCALAPPDATA%\Microsoft\Windows\Explorer` (`thumbcache_*.db`, `iconcache_*.db`; unlocked files only) | Per-group process guards skip running apps during scan and re-check before clean (`Discord`/`DiscordCanary`/`DiscordPTB`, `Spotify`, `Teams`/`ms-teams`, `AfterFX`/`Adobe Premiere Pro`/`Adobe Media Encoder`/`Photoshop`). |
 | `gpu-driver-caches` | Per-vendor groups:<br>• `gpu-nvidia-installers`: `C:\NVIDIA`, `%ProgramData%\NVIDIA Corporation\Downloader`<br>• `gpu-amd-installers`: `C:\AMD`<br>• `gpu-nvidia-shaders`: `%LOCALAPPDATA%\NVIDIA\{DXCache, GLCache}`, `%USERPROFILE%\AppData\LocalLow\NVIDIA\{PerDriverVersion\DXCache, DXCache, GLCache}`, `%ProgramData%\NVIDIA Corporation\NV_Cache`<br>• `gpu-amd-shaders`: `%LOCALAPPDATA%\AMD\{DxCache, GLCache, VkCache}`<br>• `gpu-intel-shaders`: `%USERPROFILE%\AppData\LocalLow\Intel\ShaderCache`<br>• `gpu-directx-shaders`: `%LOCALAPPDATA%\D3DSCache` | Hidden when absent (`HideWhenAbsent`). Installer groups guarded by `setup`/`NVIDIA_Installer` and `Setup`/`RadeonSoftwareInstaller`. |
@@ -192,7 +239,7 @@ All 6 categories below have `IsSmartCleanSafe = false` and are never executed by
 ### Heuristic App-Cache, Temp-Cluster Leak & Aged Recycle Bin Engines
 
 - **High-Confidence-Only Heuristic App-Cache Discovery (`HeuristicCacheDiscovery`):**
-  - Walks `%LOCALAPPDATA%`, `%USERPROFILE%\AppData\LocalLow`, `%APPDATA%`, and `%ProgramData%` up to **`MaxWalkDepth = 7`**, skipping all built-in catalog roots, covered vendor paths (`BuiltInCoveredTopLevelSegments`, `BuiltInCoveredRelativePaths`), `ForbiddenDirectorySegments`, and `HardProtectedPaths`.
+  - Walks `%LOCALAPPDATA%`, `%USERPROFILE%\AppData\LocalLow`, `%APPDATA%`, and `%ProgramData%` up to **`MaxWalkDepth = 7`**, skipping all built-in catalog roots, covered vendor paths (`BuiltInCoveredTopLevelSegments`, including `Opera Software` and `Vivaldi`, plus `BuiltInCoveredRelativePaths`), `ForbiddenDirectorySegments`, and `HardProtectedPaths`.
   - Reports only cache leaves with size **`>= 20 MB`** (`DefaultMinCacheBytes = 20 * 1024 * 1024`).
   - **Strict High-Confidence allowlist (Medium-Confidence completely banned):**
     - Single-segment leaves: `Code Cache`, `GPUCache`, `DawnCache`, `DawnGraphiteCache`, `DawnWebGPUCache`, `GrShaderCache`, `ShaderCache`, `DXCache`, `GLCache`.
@@ -212,7 +259,7 @@ All 6 categories below have `IsSmartCleanSafe = false` and are never executed by
     3. **Confirmed-empty orphan floods (`temp-cluster-empty-flood`):** `>= 10` (`MinEmptyOrphanFloodCount`) confirmed-empty (`0` files, `0` subdirectories) temp directories aged **`>= 2 hours`** with **no `< 24h` upper cap**; `PortableCleanupEngine` deduplicates paths already planned by `temp-files` so aged empty directories are never double-counted.
   - **Active installer protection (scan + live pre-clean re-check):** skips any folder containing a running executable (`WindowsProcessExecutableInspector`) or any locked file in up to 32 sampled files prioritizing `.exe`, `.dll`, `.msi`, `.cab`, and `.log` (`WindowsRestartManagerBoundary`, **`4000 ms`** fail-closed timeout).
 - **Aged `C:\` Recycle Bin Service (`RecycleBinAgedService`):**
-  - Resolves the current user's `C:\$Recycle.Bin\<SID>` folder via `OpenProcessToken`, `GetTokenInformation(TokenUser)`, and `ConvertSidToStringSidW`.
+  - Resolves the target user's `C:\$Recycle.Bin\<SID>` folder via `OpenProcessToken`, `GetTokenInformation(TokenUser)`, and `ConvertSidToStringSidW` (or via `CreateForTargetUserSid` when a validated `--target-sid` is supplied in split-account Admin Mode).
   - Parses `$I` binary metadata files (`TryParseRecycleBinMetadataFile`) in both Windows v1 (path at offset 24) and v2 (UTF-16 `charCount` at offset 24, path at offset 28, bounded to `<= 65,536` bytes per `$I` file and `500,000` measured entries per `$R` folder), surfacing up to **5 most recently deleted original filenames** for the manual-review full-empty confirmation dialog.
   - Deletes only `$I`/`$R` pairs strictly older than `30 days`, re-verifying age and canonical SID-folder containment immediately prior to bottom-up deletion.
 
@@ -266,6 +313,144 @@ Runs deterministic, read-only diagnostics during each portable scan and renders 
   4. Runs a best-effort, non-fatal `npm config set cache "<Drive>:\DevCache\npm-cache"` (10s timeout via `IPortableActionRunner`; if `npm` is absent or exits non-zero, relocation still succeeds because `npm_config_cache` is set).
   5. Verifies all four destination directories on disk and reads back all four User environment variables before reporting success.
 
+## Standalone Offline Installer (`C-Clean-Setup.exe` & `Uninstall-CClean.exe`)
+
+`src/Cclean.Installer` builds a self-contained, zero-UAC per-user Windows installer (`C-Clean-Setup.exe`, `v4.1.0`) with a bilingual (`عربي | EN`, dynamic RTL/LTR) WPF wizard (`SetupWindow`) and full silent CLI support.
+
+### Building the Installer (`scripts/build-installer.ps1`)
+
+Run from the repository root:
+
+```powershell
+# Default output: .\dist\C-Clean-Installer\C-Clean-Setup.exe (Release, embeds CClean.exe)
+.\scripts\build-installer.ps1
+
+# Custom output directory or Debug configuration
+.\scripts\build-installer.ps1 -OutputDir .\dist\custom-setup -Configuration Debug
+```
+
+Script parameters:
+
+| Flag | Default | Description |
+|---|---|---|
+| `-OutputDir <path>` | `<repo-root>\dist\C-Clean-Installer` | Output directory for `C-Clean-Setup.exe`. Rejects empty values or existing file paths. |
+| `-Configuration <name>` | `Release` | MSBuild configuration passed to `dotnet publish -c`. |
+| `-SkipClean` | Off (`$false`) | Skips clearing existing top-level `.exe`, `.pdb`, and `.dll` files in `-OutputDir`. |
+
+`scripts/build-installer.ps1` ensures `src\Cclean.Portable\Assets\cclean.ico` exists (invoking `scripts\generate-icon.py` if absent), publishes self-contained `C-Clean-Portable.exe` to temporary `obj\installer-stage\CClean.exe`, embeds it as `Cclean.Installer.Payload.CClean.exe` inside `C-Clean-Setup.exe`, removes `obj\installer-stage\` in a `finally` block, and prints the output size and SHA-256 hash.
+
+### Per-User Installation, Scheduled Task & Atomic Rollback (`InstallerEngine`)
+
+- **Zero-UAC install & data layout:**
+  - Application binaries: `%LOCALAPPDATA%\Programs\CClean\CClean.exe` (extracted atomically via `.part` staging + `File.Move`, deleting any stray `portable.marker` so `CClean.exe` runs in `InstalledDesktop` mode) and `%LOCALAPPDATA%\Programs\CClean\Uninstall-CClean.exe` (self-copy of `C-Clean-Setup.exe`).
+  - User data directory: `%LOCALAPPDATA%\CClean\` (`cclean.db`, `settings.json`, `logs\`).
+- **Native COM shortcuts (`NativeShortcutCreator`):** Creates Start Menu (`%APPDATA%\Microsoft\Windows\Start Menu\Programs\C-Clean.lnk`) and optional Desktop (`%USERPROFILE%\Desktop\C-Clean.lnk`) shortcuts directly via COM `IShellLinkW` and `IPersistFile`.
+- **Apps & Features registration (`WindowsUninstallRegistryBoundary`):** Registers `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\CClean` with `DisplayName` (`C-Clean`), `DisplayVersion` (`4.1.0`), `Publisher` (`Fady Ashraf`), `InstallLocation`, `DisplayIcon`, `UninstallString` (`"<installDir>\Uninstall-CClean.exe" --uninstall`), `QuietUninstallString` (`"<installDir>\Uninstall-CClean.exe" --uninstall --silent`), `EstimatedSize`, `NoModify = 1`, and `NoRepair = 1`.
+- **Silent Scheduled Task (`CClean-AutoHealthCheck`):** Registered via `schtasks.exe` (15s timeout, `InteractiveToken`, `LeastPrivilege`, `Hidden = true`, `DisallowStartIfOnBatteries = false`, `ExecutionTimeLimit = PT3M`, `MultipleInstancesPolicy = IgnoreNew`) to run `"<installDir>\CClean.exe" --background-check`:
+  - `LogonTrigger`: 2 minutes after logon (`Delay = PT2M`).
+  - `TimeTrigger`: Repeating every 3 days (`Interval = P3D`, `StartBoundary = 2026-01-01T00:00:00`).
+- **Atomic rollback & data-preserving uninstall:** Any failure or cancellation during install rolls back the scheduled task, `HKCU` uninstall key, shortcuts, copied executables, and newly created empty folders. Uninstalling removes the task, shortcuts, registry key, and binaries while **preserving `%LOCALAPPDATA%\CClean\` by default** unless `--purge-data` (or the UI checkbox) is explicitly selected; `ValidatePurgeTarget` refuses drive roots, `%TEMP%`, `Users`, and protected system/profile folders.
+
+### Installer CLI Flags (`InstallerCliOptions`)
+
+Value options accept `--flag <path>` or `--flag=<path>`. In `--silent` mode, the installer exits `0` on success and `1` on failure or invalid arguments:
+
+| Flag | Description |
+|---|---|
+| `--silent` | Runs install or uninstall headlessly without showing `SetupWindow`. |
+| `--uninstall` | Runs uninstall mode (also inferred automatically when launched as `Uninstall-CClean.exe` or any executable name containing `Uninstall`). |
+| `--purge-data` | Permanently deletes the data directory (`%LOCALAPPDATA%\CClean\` or `--data-dir`) during uninstall. |
+| `--install-dir <path>` | Overrides the install directory (default `%LOCALAPPDATA%\Programs\CClean`). |
+| `--data-dir <path>` | Overrides the user data directory (default `%LOCALAPPDATA%\CClean`). |
+| `--desktop-shortcut` / `--no-desktop-shortcut` | Enables (default) or disables Desktop shortcut creation. |
+| `--skip-shortcuts` | Skips both Start Menu and Desktop shortcut creation/removal. |
+| `--skip-task` | Skips `CClean-AutoHealthCheck` scheduled task registration/removal. |
+| `--skip-registry` | Skips `HKCU\...\Uninstall\CClean` registration/removal. |
+
+```powershell
+# Silent per-user install without Desktop shortcut
+.\dist\C-Clean-Installer\C-Clean-Setup.exe --silent --no-desktop-shortcut
+
+# Silent uninstall preserving user data (cclean.db, settings.json, logs)
+& "$env:LOCALAPPDATA\Programs\CClean\Uninstall-CClean.exe" --uninstall --silent
+```
+
+## Laptop Care Suite Installer & USB Toolkit (`Laptop-Care-Suite-Setup.exe`)
+
+`src/Cclean.SuiteInstaller` provides a bilingual (`عربي | EN`, dynamic RTL/LTR `FlowDirection`) 100% offline, zero-UAC WPF setup orchestrator (`Laptop-Care-Suite-Setup.exe`, `v4.1.0`) for installing **C-Clean (`v4.1.0`)** and/or **Battery Doctor (`v2.0.0`)** in one click.
+
+### Offline Payload Lookup & Execution (`SuiteInstallerEngine`)
+
+- **Payload resolution order** for `C-Clean-Setup.exe` and `Battery-Doctor-Setup.exe`:
+  1. Explicit CLI override (`--cclean-setup` / `--battery-doctor-setup`).
+  2. `<SuiteBaseDirectory>\Installers\<SetupExe>`.
+  3. `<SuiteBaseDirectory>\<SetupExe>` beside `Laptop-Care-Suite-Setup.exe`.
+  4. Optional embedded manifest resources (`Cclean.SuiteInstaller.Payloads.C-Clean-Setup.exe` / `Cclean.SuiteInstaller.Payloads.Battery-Doctor-Setup.exe`) when compiled with `-p:EmbedSuitePayloads=true` and payload path MSBuild properties (extracted to a temporary file and deleted in a `finally` block).
+- **Bounded silent execution (`WindowsSuiteProcessRunner`):** Runs each selected child installer with `--silent`, forwards shortcut/directory/skip options, enforces a 5-minute timeout per installer (killing the child process tree on timeout or cancellation), locks window close while installing, and offers **Launch C-Clean** / **Launch Battery Doctor** buttons on completion.
+
+### Suite Installer CLI Flags (`SuiteCliOptions`)
+
+Value flags accept `--flag <value>` or `--flag=<value>`. In `--silent` mode, exits `0` only if every selected app succeeds and `1` otherwise:
+
+| Flag | Description |
+|---|---|
+| `--silent` | Runs selected child installers headlessly without showing `SuiteWindow`. |
+| `--apps <list>` | Comma-separated subset of `cclean` (`c-clean`) and/or `battery-doctor` (`batterydoctor`). Defaults to both. |
+| `--cclean-setup <path>` / `--battery-doctor-setup <path>` | Explicit child installer `.exe` paths. |
+| `--cclean-install-dir <path>` / `--cclean-data-dir <path>` | Forwarded to `C-Clean-Setup.exe` as `--install-dir` / `--data-dir`. |
+| `--battery-doctor-install-dir <path>` / `--battery-doctor-data-dir <path>` | Forwarded to `Battery-Doctor-Setup.exe` as `--install-dir` / `--data-dir`. |
+| `--desktop-shortcut` / `--no-desktop-shortcut` | Enables (default) or disables Desktop shortcuts for selected apps. |
+| `--skip-shortcuts`, `--skip-task`, `--skip-registry` | Forwarded directly to each selected child installer. |
+
+```powershell
+# Silent 1-click install of C-Clean only using staged Installers\ payload
+.\Laptop-Care-Suite-Setup.exe --silent --apps cclean --no-desktop-shortcut
+```
+
+### Building & Staging the Unified USB Toolkit (`scripts/build-usb-toolkit.ps1`)
+
+`scripts/build-usb-toolkit.ps1` runs `scripts/publish-usb.ps1`, `scripts/build-installer.ps1`, and publishes `src/Cclean.SuiteInstaller`, then stages C-Clean and Battery Doctor artifacts into a single ready-to-copy USB folder (preserving existing `C-Clean-Data\` and `Battery-Doctor-Data\` folders on re-sync):
+
+```powershell
+# Default paths: -OutputDir E:\USB-Toolkit, -BatteryDoctorDistDir E:\Projects\battery-doctor\dist
+.\scripts\build-usb-toolkit.ps1
+
+# Override paths for another workstation or USB drive (or reuse existing dist\ builds with -SkipBuild)
+.\scripts\build-usb-toolkit.ps1 -OutputDir D:\USB-Toolkit -BatteryDoctorDistDir D:\Projects\battery-doctor\dist -SkipBuild
+```
+
+Script parameters:
+
+| Flag | Default | Description |
+|---|---|---|
+| `-OutputDir <path>` | `E:\USB-Toolkit` | Destination folder for the unified USB toolkit. Refuses targeting or residing inside `-BatteryDoctorDistDir` (or its parent repo root). |
+| `-BatteryDoctorDistDir <path>` | `E:\Projects\battery-doctor\dist` | Read-only source directory containing `Battery-Doctor-Installer\Battery-Doctor-Setup.exe` and `Battery-Doctor-USB\Battery-Doctor-Portable.exe`. |
+| `-Configuration <name>` | `Release` | MSBuild configuration used when building C-Clean projects. |
+| `-SkipBuild` | Off (`$false`) | Skips rebuilding C-Clean artifacts and stages from existing `dist\` outputs. |
+
+Staged USB toolkit layout:
+
+```text
+E:\USB-Toolkit\
+├── Laptop-Care-Suite-Setup.exe
+├── README-AR-EN.txt                        # UTF-8 (with BOM) Arabic/English quick-start guide
+├── Installers\
+│   ├── C-Clean-Setup.exe
+│   └── Battery-Doctor-Setup.exe
+└── Portable\
+    ├── C-Clean-USB\
+    │   ├── C-Clean-Portable.exe
+    │   ├── *.dll                           # Co-located native DLLs (0 MB free on C:\ boot)
+    │   ├── portable.marker                 # Forces Portable USB Mode
+    │   └── C-Clean-Data\
+    │       └── logs\
+    └── Battery-Doctor-USB\
+        ├── Battery-Doctor-Portable.exe
+        └── Battery-Doctor-Data\
+            ├── reports\
+            └── tmp\
+```
+
 ## Safety and TOCTOU Architecture
 
 Every deletion candidate (in both CLI and Portable modes) and every CLI tool command passes through layered defenses in `PathGuard`, `HardProtectedPaths`, `FileAttributeFlags`, `WindowsFileSystemBoundary`, and `PlanExecutor`:
@@ -281,7 +466,8 @@ Every deletion candidate (in both CLI and Portable modes) and every CLI tool com
   - Protected application paths anywhere in a path: `Claude-Data`, `Telegram Desktop`, `WhatsApp`, any segment starting with `5319275A.WhatsAppDesktop` (WhatsApp Desktop MSIX package), consecutive segments `.gemini\antigravity-cli`, consecutive segments `MobileSync\Backup` (Apple iPhone/iPad backups), any `com.lveditor.draft` segment, and any `Projects` segment beneath `CapCut` (`CapCut\...\Projects`).
   - **33 browser credential, cookie, session, history, bookmark, preference, and extension segments (`ProtectedBrowserDataSegments`):**
     `Cookies`, `Cookies-journal`, `Login Data`, `Login Data For Account`, `Login Data-journal`, `Web Data`, `Web Data-journal`, `History`, `History-journal`, `Bookmarks`, `Bookmarks.bak`, `Favicons`, `Favicons-journal`, `Local Storage`, `Session Storage`, `IndexedDB`, `Preferences`, `Secure Preferences`, `Extensions`, `Extension State`, `Local Extension Settings`, `Sync Extension Settings`, `Sessions`, `key4.db`, `logins.json`, `cookies.sqlite`, `cookies.sqlite-wal`, `cookies.sqlite-shm`, `places.sqlite`, `places.sqlite-wal`, `places.sqlite-shm`, `formhistory.sqlite`, `cert9.db`.
-  - **Chromium profile structural allowlist:** Any path containing `Chrome\User Data`, `Edge\User Data`, or `Brave-Browser\User Data` is hard-protected unless it is a strict descendant of one of the disposable cache subdirectories (`Cache\Cache_Data`, `Service Worker\CacheStorage`, `Code Cache`, `GPUCache`, `DawnCache`, `DawnGraphiteCache`, `DawnWebGPUCache`, `GrShaderCache`, `ShaderCache`).
+  - **Chromium profile structural allowlist:** Any path containing `Chrome\User Data`, `Edge\User Data`, `Brave-Browser\User Data`, or `Vivaldi\User Data` is hard-protected unless it is a strict descendant of one of the disposable cache subdirectories (`Cache\Cache_Data`, `System Cache\Cache_Data`, `Service Worker\CacheStorage`, `Code Cache`, `GPUCache`, `DawnCache`, `DawnGraphiteCache`, `DawnWebGPUCache`, `GrShaderCache`, `ShaderCache`).
+  - **Opera profile structural allowlist:** Any path containing `Opera Software` (covering both `%APPDATA%\Opera Software` and `%LOCALAPPDATA%\Opera Software`) is hard-protected unless it is a strict descendant of the same disposable cache subdirectories (including `System Cache\Cache_Data`).
   - **Firefox profile structural allowlist:** Any path containing `Mozilla\Firefox\Profiles` is hard-protected unless it is a strict descendant of `cache2`.
   - **Discord settings protection:** Any path containing `discord` followed by `settings.json` (`discord\...\settings.json`).
   - **Non-standard `C:\` root directories:** Any subtree under a `C:\` top-level directory outside `$Recycle.Bin`, `Config.Msi`, `Documents and Settings`, `OneDriveTemp`, `PerfLogs`, `Program Files`, `Program Files (x86)`, `ProgramData`, `Recovery`, `System Volume Information`, `Users`, and `Windows` (`StandardWindowsRootDirectoryNames`), unless strictly inside an allowlisted delete root.
@@ -562,17 +748,23 @@ When exit code `3` occurs, inspect `ageDeleteOutcomes` and `toolCommandOutcomes`
 Run from the repository root:
 
 ```powershell
-# Build all projects in cclean.sln (TreatWarningsAsErrors enabled)
+# Build all 7 projects in cclean.sln (TreatWarningsAsErrors enabled)
 dotnet build
 
-# Run both xUnit test suites (tests\Cclean.Tests and tests\Cclean.Portable.Tests)
+# Run Core/CLI (tests\Cclean.Tests) and WPF UI (tests\Cclean.Portable.Tests) xUnit suites
 dotnet test
 
 # Regenerate the multi-DPI icon asset if needed (optional, requires Python 3 + Pillow)
 python scripts/generate-icon.py
 
-# Package self-contained win-x64 Portable USB bundle (dist\C-Clean-USB\C-Clean-Portable.exe + C-Clean-Data\logs\)
+# Package zero-extraction win-x64 Portable USB bundle (dist\C-Clean-USB + release .zip & .sha256)
 .\scripts\publish-usb.ps1
+
+# Build standalone offline per-user installer (dist\C-Clean-Installer\C-Clean-Setup.exe)
+.\scripts\build-installer.ps1
+
+# Build and stage unified Laptop Care Suite USB toolkit (default: E:\USB-Toolkit\)
+.\scripts\build-usb-toolkit.ps1
 
 # Publish self-contained win-x64 single-file CLI executable
 dotnet publish src\Cclean.Cli\Cclean.Cli.csproj -c Release -r win-x64 --self-contained -p:PublishSingleFile=true
