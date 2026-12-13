@@ -77,9 +77,13 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private PortableScanResult? _lastScanResult;
     private PortableCleanResult? _lastCleanResult;
     private CancellationTokenSource? _activeOperationCts;
+    private Timer? _elapsedTimer;
+    private int _elapsedSeconds;
+    private bool _isSmartCleanFlowActive;
     private string? _activeProgressCategoryTitleKey;
     private string? _transientNoticeKey;
     private object[] _transientNoticeArgs = [];
+    private IReadOnlyList<string> _transientNoticeTitleKeys = [];
     private bool _isTransientNoticeSuccess;
     private InternalDriveCandidate? _selectedRelocationDrive;
     private string? _relocationStatusKey;
@@ -87,11 +91,20 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private bool _isRelocationStatusSuccess;
     private bool _isRelocatingDevCaches;
     private bool _isDisablingHibernation;
+    private bool _isEmptyingRecycleBinFull;
     private double _progressPercent;
     private long _discoveredBytes;
     private long _bytesFreedSoFar;
     private long _selectedBytes;
     private int _selectedCategoryCount;
+    private readonly HashSet<string> _cleanedCategoryIds = new(StringComparer.OrdinalIgnoreCase);
+    private List<PortableCategoryScanItem> _blockedBrowserCategories = [];
+    private bool _hasRecycleBinDetailsSnapshot;
+    private long _recycleBinTotalItemCount;
+    private long _recycleBinTotalSizeBytes;
+    private IReadOnlyList<string> _recycleBinRecentFileNames = [];
+    private bool _isHibernationEnabled;
+    private long _hibernationFileBytes;
 
     public MainViewModel(
         IPortableCleanupEngine engine,
@@ -118,6 +131,16 @@ public sealed class MainViewModel : INotifyPropertyChanged
         SetArabicCommand = new RelayCommand(() => ApplyLanguage(PortableLanguage.Arabic));
         SetEnglishCommand = new RelayCommand(() => ApplyLanguage(PortableLanguage.English));
         ElevateCommand = new RelayCommand(RestartElevated, () => ShowElevateButton && !IsBusy);
+        SmartCleanCommand = new AsyncRelayCommand(RunSmartCleanAsync, () => !IsBusy);
+        OpenAdvancedOptionsCommand = new AsyncRelayCommand(RunOpenAdvancedOptionsAsync, () => !IsBusy);
+        OpenSpaceInsightsCommand = new AsyncRelayCommand(RunOpenSpaceInsightsAsync, () => !IsBusy);
+        BackToSimpleHomeCommand = new RelayCommand(NavigateBackToSimpleHome, () => !IsBusy);
+        RetryBlockedBrowsersCommand = new AsyncRelayCommand(
+            RunRetryBlockedBrowsersAsync,
+            () => HasBlockedBrowsersAfterClean && !IsBusy);
+        OpenRecycleBinCommand = new RelayCommand(() => _engine.TryOpenRecycleBin());
+        EmptyRecycleBinFullCommand = new AsyncRelayCommand(RunEmptyRecycleBinFullAsync, () => CanEmptyRecycleBinFull);
+        ToggleHibernationCommand = new AsyncRelayCommand(RunToggleHibernationAsync, () => CanToggleHibernation);
         ScanCommand = new AsyncRelayCommand(RunScanAsync, () => !IsBusy);
         CancelCommand = new RelayCommand(CancelActiveOperation, () => IsBusy);
         CleanCommand = new AsyncRelayCommand(RunCleanAsync, () => CanCleanNow);
@@ -150,6 +173,22 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public RelayCommand SetEnglishCommand { get; }
 
     public RelayCommand ElevateCommand { get; }
+
+    public AsyncRelayCommand SmartCleanCommand { get; }
+
+    public AsyncRelayCommand OpenAdvancedOptionsCommand { get; }
+
+    public AsyncRelayCommand OpenSpaceInsightsCommand { get; }
+
+    public RelayCommand BackToSimpleHomeCommand { get; }
+
+    public AsyncRelayCommand RetryBlockedBrowsersCommand { get; }
+
+    public RelayCommand OpenRecycleBinCommand { get; }
+
+    public AsyncRelayCommand EmptyRecycleBinFullCommand { get; }
+
+    public AsyncRelayCommand ToggleHibernationCommand { get; }
 
     public AsyncRelayCommand ScanCommand { get; }
 
@@ -216,7 +255,34 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     public bool IsDisablingHibernation => _isDisablingHibernation;
 
-    public bool IsBusy => IsScanning || IsCleaning || _isRelocatingDevCaches || _isDisablingHibernation;
+    public bool IsEmptyingRecycleBinFull => _isEmptyingRecycleBinFull;
+
+    public bool IsSmartCleanFlowActive => _isSmartCleanFlowActive;
+
+    public bool IsBusy =>
+        IsScanning
+        || IsCleaning
+        || _isRelocatingDevCaches
+        || _isDisablingHibernation
+        || _isEmptyingRecycleBinFull;
+
+    public int ElapsedSeconds => Volatile.Read(ref _elapsedSeconds);
+
+    public string ElapsedTimeFormatted =>
+        TimeSpan.FromSeconds(ElapsedSeconds).ToString(@"mm\:ss", CultureInfo.InvariantCulture);
+
+    public string ElapsedTimeText =>
+        Loc.Format(PortableTextKeys.ElapsedTimeFormat, ElapsedTimeFormatted);
+
+    public bool ShowElapsedTime => IsBusy;
+
+    public long AdvancedExtraBytes => CalculateAdvancedExtraBytes();
+
+    public bool HasAdvancedExtraBytes => AdvancedExtraBytes > 0;
+
+    public string AdvancedExtraBytesBadgeText => HasAdvancedExtraBytes
+        ? Loc.Format(PortableTextKeys.AdvancedOptionsExtraBadgeFormat, DriftAnalyzer.FormatBytes(AdvancedExtraBytes))
+        : string.Empty;
 
     public PortableReviewTab ActiveReviewTab
     {
@@ -233,6 +299,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
             OnPropertyChanged(nameof(IsSafeCleanupTabActive));
             OnPropertyChanged(nameof(IsSpaceInsightsTabActive));
             OnPropertyChanged(nameof(IsDevRelocatorTabActive));
+            OnPropertyChanged(nameof(ShowSafeCleanupActionBar));
         }
     }
 
@@ -241,6 +308,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public bool IsSpaceInsightsTabActive => _activeReviewTab == PortableReviewTab.SpaceInsights;
 
     public bool IsDevRelocatorTabActive => _activeReviewTab == PortableReviewTab.DevRelocator;
+
+    public bool ShowSafeCleanupActionBar => IsReview && IsSafeCleanupTabActive;
 
     public bool HasHealthDiagnostics => HealthDiagnostics.Count > 0;
 
@@ -340,11 +409,82 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     public bool ShowNothingSelectedHint => IsReview && _selectedCategoryCount == 0;
 
-    public string TransientNoticeText => FormatLocalizedMessage(_transientNoticeKey, _transientNoticeArgs);
+    public string TransientNoticeText => FormatTransientNoticeText();
 
     public bool HasTransientNotice => _transientNoticeKey is not null;
 
     public bool IsTransientNoticeSuccess => _isTransientNoticeSuccess;
+
+    public long SummaryTotalBytesFreed => _lastCleanResult?.AuditReport.TotalBytesFreed ?? 0L;
+
+    public bool ShowSummaryFreedHeadline => _lastCleanResult is not null && SummaryTotalBytesFreed > 0;
+
+    public bool ShowSummaryNothingFoundNote => _lastCleanResult is not null && SummaryTotalBytesFreed <= 0;
+
+    public long FreeSpaceBeforeBytes => _lastCleanResult?.AuditReport.FreeSpaceBeforeBytes ?? 0L;
+
+    public long FreeSpaceAfterBytes => _lastCleanResult?.UpdatedDriveSpace.FreeBytes ?? 0L;
+
+    public string SummaryBeforeAfterText => _lastCleanResult is null
+        ? string.Empty
+        : Loc.Format(
+            PortableTextKeys.SummaryBeforeAfterFormat,
+            DriftAnalyzer.FormatBytes(FreeSpaceBeforeBytes),
+            DriftAnalyzer.FormatBytes(FreeSpaceAfterBytes));
+
+    public bool ShowSummaryAuditBox =>
+        _lastCleanResult is not null
+        && (HasAuditPath || IsReadOnlyUsbFallback || SummaryTotalBytesFreed > 0);
+
+    public bool HasBlockedBrowsersAfterClean => _blockedBrowserCategories.Count > 0;
+
+    public long BlockedBrowserEstimatedBytes =>
+        _blockedBrowserCategories.Sum(category => Math.Max(0L, category.ReclaimableBytes));
+
+    public string BlockedBrowserNamesText =>
+        string.Join(", ", _blockedBrowserCategories.Select(category => Loc[category.TitleKey]));
+
+    public string BrowserRetryBannerText => HasBlockedBrowsersAfterClean
+        ? Loc.Format(
+            PortableTextKeys.BrowserRetryBannerFormat,
+            DriftAnalyzer.FormatBytes(BlockedBrowserEstimatedBytes),
+            BlockedBrowserNamesText)
+        : string.Empty;
+
+    public bool HasFullRecycleBinSection =>
+        _hasRecycleBinDetailsSnapshot || _recycleBinTotalItemCount > 0 || _recycleBinTotalSizeBytes > 0;
+
+    public long RecycleBinTotalItemCount => _recycleBinTotalItemCount;
+
+    public long RecycleBinTotalSizeBytes => _recycleBinTotalSizeBytes;
+
+    public string RecycleBinTotalSizeText => DriftAnalyzer.FormatBytes(_recycleBinTotalSizeBytes);
+
+    public string RecycleBinSummaryText =>
+        Loc.Format(PortableTextKeys.RecycleBinItemsFormat, _recycleBinTotalItemCount);
+
+    public IReadOnlyList<string> RecycleBinRecentFileNames => _recycleBinRecentFileNames;
+
+    public bool HasRecycleBinRecentFileNames => _recycleBinRecentFileNames.Count > 0;
+
+    public bool CanEmptyRecycleBinFull =>
+        !IsBusy && (_recycleBinTotalItemCount > 0 || _recycleBinTotalSizeBytes > 0);
+
+    public bool IsHibernationEnabled => _isHibernationEnabled;
+
+    public long HibernationFileBytes => _hibernationFileBytes;
+
+    public string HibernationDescriptionText => _isHibernationEnabled
+        ? Loc.Format(PortableTextKeys.HibernationEnabledDescFormat, DriftAnalyzer.FormatBytes(_hibernationFileBytes))
+        : Loc[PortableTextKeys.HibernationDisabledDesc];
+
+    public string HibernationToggleButtonText => _isHibernationEnabled
+        ? Loc[PortableTextKeys.DisableHibernationButton]
+        : Loc[PortableTextKeys.EnableHibernationButton];
+
+    public bool CanToggleHibernation => IsElevated && !IsBusy;
+
+    public bool ShowHibernationRequiresAdmin => !IsElevated;
 
     public string SummaryFreedHeadline => _lastCleanResult is null
         ? string.Empty
@@ -380,6 +520,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     public void CancelActiveOperation()
     {
+        StopElapsedTimer();
         CancellationTokenSource? activeCts = _activeOperationCts;
         if (activeCts is null || activeCts.IsCancellationRequested)
         {
@@ -409,9 +550,14 @@ public sealed class MainViewModel : INotifyPropertyChanged
         OnPropertyChanged(nameof(ModeBadgeText));
         OnPropertyChanged(nameof(UsbStorageBadgeText));
         OnPropertyChanged(nameof(ProgressStatusText));
+        OnPropertyChanged(nameof(ElapsedTimeText));
+        OnPropertyChanged(nameof(AdvancedExtraBytesBadgeText));
         OnPropertyChanged(nameof(TransientNoticeText));
         OnPropertyChanged(nameof(DevRelocationBlockedText));
         OnPropertyChanged(nameof(RelocationStatusMessage));
+        NotifyBlockedBrowsersChanged();
+        NotifyRecycleBinFullPropertiesChanged();
+        NotifyHibernationPropertiesChanged();
         NotifySummaryPropertiesChanged();
     }
 
@@ -456,7 +602,46 @@ public sealed class MainViewModel : INotifyPropertyChanged
         SetWarningTransientNotice(PortableTextKeys.ElevateCancelledStatus);
     }
 
-    private async Task RunScanAsync()
+    private void NavigateBackToSimpleHome()
+    {
+        if (IsBusy)
+        {
+            return;
+        }
+
+        ClearTransientNotice();
+        ClearRelocationStatus();
+        SetWorkflowStep(PortableWorkflowStep.ReadyToScan);
+    }
+
+    private Task RunScanAsync() =>
+        RunScanCoreAsync(PortableReviewTab.SafeCleanup);
+
+    private Task RunOpenAdvancedOptionsAsync() =>
+        OpenReviewTabAsync(PortableReviewTab.SafeCleanup);
+
+    private Task RunOpenSpaceInsightsAsync() =>
+        OpenReviewTabAsync(PortableReviewTab.SpaceInsights);
+
+    private Task OpenReviewTabAsync(PortableReviewTab targetTab)
+    {
+        if (IsBusy)
+        {
+            return Task.CompletedTask;
+        }
+
+        if (_lastScanResult is null)
+        {
+            return RunScanCoreAsync(targetTab);
+        }
+
+        ClearTransientNotice();
+        ActiveReviewTab = targetTab;
+        SetWorkflowStep(PortableWorkflowStep.Review);
+        return Task.CompletedTask;
+    }
+
+    private async Task RunScanCoreAsync(PortableReviewTab targetTab)
     {
         PrepareOperationStep(PortableWorkflowStep.Scanning);
 
@@ -466,7 +651,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         try
         {
             PortableScanResult scanResult = await _engine.ScanAsync(progress, operationCts.Token);
-            ApplyScanResult(scanResult);
+            ApplyScanResult(scanResult, targetTab);
             SetWorkflowStep(PortableWorkflowStep.Review);
         }
         catch (OperationCanceledException)
@@ -478,6 +663,146 @@ public sealed class MainViewModel : INotifyPropertyChanged
             if (_currentStep == PortableWorkflowStep.Scanning)
             {
                 RestoreStepAfterCancelledScan();
+            }
+
+            EndActiveOperation(operationCts);
+        }
+    }
+
+    private async Task RunSmartCleanAsync()
+    {
+        if (IsBusy)
+        {
+            return;
+        }
+
+        SetSmartCleanFlowActive(true);
+        PrepareOperationStep(PortableWorkflowStep.Scanning);
+
+        using CancellationTokenSource operationCts = BeginActiveOperation();
+        IProgress<PortableScanProgress> scanProgress = CreateContextAwareProgress<PortableScanProgress>(OnScanProgress);
+        IProgress<PortableCleanProgress> cleanProgress = CreateContextAwareProgress<PortableCleanProgress>(OnCleanProgress);
+
+        try
+        {
+            PortableScanResult scanResult = await _engine.ScanAsync(scanProgress, operationCts.Token);
+            ApplyScanResult(scanResult);
+
+            (HashSet<string> safeCategoryIds, HashSet<string> safeHighSubItemIds) =
+                CollectSmartCleanSelections(scanResult);
+            SetBlockedBrowsers(ExtractBlockedBrowsers(scanResult.Categories));
+
+            if (safeCategoryIds.Count > 0)
+            {
+                ResetCleanPhaseProgress();
+                SetWorkflowStep(PortableWorkflowStep.Cleaning);
+
+                PortableCleanResult cleanResult = await _engine.CleanAsync(
+                    scanResult,
+                    safeCategoryIds,
+                    safeHighSubItemIds,
+                    cleanProgress,
+                    operationCts.Token);
+
+                RecordCleanedCategories(safeCategoryIds);
+                ApplyCleanResult(cleanResult);
+            }
+            else
+            {
+                ApplyCleanResult(CreateZeroFreedCleanResult(scanResult));
+            }
+
+            SetWorkflowStep(PortableWorkflowStep.Summary);
+        }
+        catch (OperationCanceledException)
+        {
+            ApplyDriveSpace(_engine.GetCurrentDriveSpace());
+            SetWorkflowStep(PortableWorkflowStep.ReadyToScan);
+        }
+        finally
+        {
+            SetSmartCleanFlowActive(false);
+            if (_currentStep is PortableWorkflowStep.Scanning or PortableWorkflowStep.Cleaning)
+            {
+                ApplyDriveSpace(_engine.GetCurrentDriveSpace());
+                SetWorkflowStep(PortableWorkflowStep.ReadyToScan);
+            }
+
+            EndActiveOperation(operationCts);
+        }
+    }
+
+    private async Task RunRetryBlockedBrowsersAsync()
+    {
+        if (IsBusy || !HasBlockedBrowsersAfterClean)
+        {
+            return;
+        }
+
+        HashSet<string> previouslyBlockedIds = _blockedBrowserCategories
+            .Select(category => category.Id)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        PortableCleanResult? previousCleanResult = _lastCleanResult;
+
+        SetSmartCleanFlowActive(true);
+        PrepareOperationStep(PortableWorkflowStep.Scanning);
+
+        using CancellationTokenSource operationCts = BeginActiveOperation();
+        IProgress<PortableScanProgress> scanProgress = CreateContextAwareProgress<PortableScanProgress>(OnScanProgress);
+        IProgress<PortableCleanProgress> cleanProgress = CreateContextAwareProgress<PortableCleanProgress>(OnCleanProgress);
+
+        try
+        {
+            PortableScanResult rescanResult = await _engine.ScanAsync(scanProgress, operationCts.Token);
+            ApplyScanResult(rescanResult);
+
+            HashSet<string> unblockedIds = CollectUnblockedBrowserIds(rescanResult.Categories, previouslyBlockedIds);
+            List<PortableCategoryScanItem> remainingBlocked = ExtractBlockedBrowsers(rescanResult.Categories);
+
+            if (unblockedIds.Count > 0)
+            {
+                ResetCleanPhaseProgress();
+                SetWorkflowStep(PortableWorkflowStep.Cleaning);
+
+                PortableCleanResult retryCleanResult = await _engine.CleanAsync(
+                    rescanResult,
+                    unblockedIds,
+                    selectedSubItemIds: null,
+                    cleanProgress,
+                    operationCts.Token);
+
+                RecordCleanedCategories(unblockedIds);
+                SetBlockedBrowsers(remainingBlocked);
+                ApplyCleanResult(MergeCleanResults(previousCleanResult, retryCleanResult));
+                SetWorkflowStep(PortableWorkflowStep.Summary);
+                return;
+            }
+
+            SetBlockedBrowsers(remainingBlocked);
+            SetWorkflowStep(PortableWorkflowStep.Summary);
+
+            List<string> stillRunningTitleKeys = ResolveStillRunningBrowserTitleKeys(
+                remainingBlocked,
+                previouslyBlockedIds);
+            if (stillRunningTitleKeys.Count > 0)
+            {
+                SetWarningTransientNoticeWithTitleKeys(
+                    PortableTextKeys.BrowserStillOpenNoticeFormat,
+                    stillRunningTitleKeys);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            ApplyDriveSpace(_engine.GetCurrentDriveSpace());
+            SetWorkflowStep(PortableWorkflowStep.Summary);
+        }
+        finally
+        {
+            SetSmartCleanFlowActive(false);
+            if (_currentStep is PortableWorkflowStep.Scanning or PortableWorkflowStep.Cleaning)
+            {
+                ApplyDriveSpace(_engine.GetCurrentDriveSpace());
+                SetWorkflowStep(PortableWorkflowStep.Summary);
             }
 
             EndActiveOperation(operationCts);
@@ -499,6 +824,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
             return;
         }
 
+        PortableScanResult scanResult = _lastScanResult;
         HashSet<string> selectedIds = CollectSelectedCategoryIds();
         HashSet<string> selectedSubItemIds = CollectSelectedSubItemIds();
         PrepareOperationStep(PortableWorkflowStep.Cleaning);
@@ -509,12 +835,14 @@ public sealed class MainViewModel : INotifyPropertyChanged
         try
         {
             PortableCleanResult cleanResult = await _engine.CleanAsync(
-                _lastScanResult,
+                scanResult,
                 selectedIds,
                 selectedSubItemIds,
                 progress,
                 operationCts.Token);
 
+            RecordCleanedCategories(selectedIds);
+            SetBlockedBrowsers(ExtractBlockedBrowsers(scanResult.Categories));
             ApplyCleanResult(cleanResult);
             SetWorkflowStep(PortableWorkflowStep.Summary);
         }
@@ -531,6 +859,149 @@ public sealed class MainViewModel : INotifyPropertyChanged
                 SetWorkflowStep(PortableWorkflowStep.ReadyToScan);
             }
 
+            EndActiveOperation(operationCts);
+        }
+    }
+
+    private async Task RunEmptyRecycleBinFullAsync()
+    {
+        if (!CanEmptyRecycleBinFull)
+        {
+            return;
+        }
+
+        string confirmMessage = BuildEmptyRecycleBinConfirmMessage();
+        bool confirmed = _confirmationPrompt.Confirm(
+            Loc[PortableTextKeys.EmptyRecycleBinFullButton],
+            confirmMessage);
+        if (!confirmed)
+        {
+            return;
+        }
+
+        ClearTransientNotice();
+        SetEmptyingRecycleBinFull(true);
+
+        using CancellationTokenSource operationCts = BeginActiveOperation();
+        try
+        {
+            PortableCategoryAuditEntry outcome = await _engine.EmptyRecycleBinFullAsync(operationCts.Token);
+            ApplyDriveSpace(_engine.GetCurrentDriveSpace());
+            ApplyEmptyRecycleBinFullOutcome(outcome);
+        }
+        catch (OperationCanceledException)
+        {
+            ApplyDriveSpace(_engine.GetCurrentDriveSpace());
+        }
+        finally
+        {
+            SetEmptyingRecycleBinFull(false);
+            EndActiveOperation(operationCts);
+        }
+    }
+
+    private string BuildEmptyRecycleBinConfirmMessage()
+    {
+        if (_recycleBinRecentFileNames.Count == 0)
+        {
+            return Loc.Format(
+                PortableTextKeys.EmptyRecycleBinConfirmNoPreviewFormat,
+                _recycleBinTotalItemCount,
+                RecycleBinTotalSizeText);
+        }
+
+        string bulletList = string.Join(
+            "\n",
+            _recycleBinRecentFileNames.Take(5).Select(name => $"• {name}"));
+
+        return Loc.Format(
+            PortableTextKeys.EmptyRecycleBinConfirmFormat,
+            _recycleBinTotalItemCount,
+            RecycleBinTotalSizeText,
+            bulletList);
+    }
+
+    private void ApplyEmptyRecycleBinFullOutcome(PortableCategoryAuditEntry outcome)
+    {
+        bool succeeded = outcome.Status is PortableCategoryCleanStatus.Cleaned
+            or PortableCategoryCleanStatus.CleanedWithLockedSkips;
+        if (!succeeded)
+        {
+            SetWarningTransientNotice(PortableTextKeys.EmptyRecycleBinFailed);
+            return;
+        }
+
+        _recycleBinTotalItemCount = 0L;
+        _recycleBinTotalSizeBytes = 0L;
+        _recycleBinRecentFileNames = [];
+
+        foreach (CategoryCardViewModel card in Categories)
+        {
+            if (card.Kind is PortableCategoryKind.RecycleBin or PortableCategoryKind.RecycleBinAged)
+            {
+                card.MarkCleared();
+                _cleanedCategoryIds.Add(card.Id);
+            }
+        }
+
+        NotifyRecycleBinFullPropertiesChanged();
+        NotifyAdvancedExtraBytesChanged();
+        SetSuccessTransientNotice(
+            PortableTextKeys.EmptyRecycleBinSuccessFormat,
+            DriftAnalyzer.FormatBytes(Math.Max(0L, outcome.BytesFreed)));
+    }
+
+    private async Task RunToggleHibernationAsync()
+    {
+        if (!CanToggleHibernation)
+        {
+            return;
+        }
+
+        if (_isHibernationEnabled)
+        {
+            await DisableHibernationCoreAsync(
+                DriftAnalyzer.FormatBytes(_hibernationFileBytes),
+                insightToRemove: null);
+            return;
+        }
+
+        await EnableHibernationCoreAsync();
+    }
+
+    private async Task EnableHibernationCoreAsync()
+    {
+        ClearTransientNotice();
+        SetDisablingHibernation(true);
+
+        using CancellationTokenSource operationCts = BeginActiveOperation();
+        try
+        {
+            long freeBeforeEnable = _driveSpace.FreeBytes;
+            HibernationDisableResult result = await _engine.EnableHibernationAsync(operationCts.Token);
+            ApplyDriveSpace(result.UpdatedDriveSpace);
+            if (!result.Succeeded)
+            {
+                SetWarningTransientNotice(PortableTextKeys.EnableHibernationFailed);
+                return;
+            }
+
+            _isHibernationEnabled = true;
+            long observedHibernationBytes = result.EstimatedBytesFreed > 0
+                ? result.EstimatedBytesFreed
+                : Math.Max(0L, freeBeforeEnable - result.UpdatedDriveSpace.FreeBytes);
+            _hibernationFileBytes = observedHibernationBytes;
+            NotifyHibernationPropertiesChanged();
+            NotifyAdvancedExtraBytesChanged();
+            SetSuccessTransientNotice(PortableTextKeys.EnableHibernationSuccess);
+        }
+        catch (OperationCanceledException)
+        {
+            ApplyDriveSpace(_engine.GetCurrentDriveSpace());
+        }
+        finally
+        {
+            SetDisablingHibernation(false);
             EndActiveOperation(operationCts);
         }
     }
@@ -596,9 +1067,14 @@ public sealed class MainViewModel : INotifyPropertyChanged
             return;
         }
 
+        await DisableHibernationCoreAsync(insight.SizeText, insight);
+    }
+
+    private async Task DisableHibernationCoreAsync(string formattedSize, SpaceInsightViewModel? insightToRemove)
+    {
         bool confirmed = _confirmationPrompt.Confirm(
             Loc[PortableTextKeys.DisableHibernationButton],
-            Loc.Format(PortableTextKeys.DisableHibernationConfirm, insight.SizeText));
+            Loc.Format(PortableTextKeys.DisableHibernationConfirm, formattedSize));
         if (!confirmed)
         {
             return;
@@ -612,7 +1088,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         {
             HibernationDisableResult result = await _engine.DisableHibernationAsync(operationCts.Token);
             ApplyDriveSpace(result.UpdatedDriveSpace);
-            ApplyHibernationDisableOutcome(insight, result);
+            ApplyHibernationDisableOutcome(insightToRemove, result);
         }
         catch (OperationCanceledException)
         {
@@ -625,7 +1101,9 @@ public sealed class MainViewModel : INotifyPropertyChanged
         }
     }
 
-    private void ApplyHibernationDisableOutcome(SpaceInsightViewModel insight, HibernationDisableResult result)
+    private void ApplyHibernationDisableOutcome(
+        SpaceInsightViewModel? insightToRemove,
+        HibernationDisableResult result)
     {
         if (!result.Succeeded)
         {
@@ -633,8 +1111,26 @@ public sealed class MainViewModel : INotifyPropertyChanged
             return;
         }
 
-        SpaceInsights.Remove(insight);
+        if (insightToRemove is not null)
+        {
+            SpaceInsights.Remove(insightToRemove);
+        }
+        else
+        {
+            List<SpaceInsightViewModel> hibernationInsights = SpaceInsights
+                .Where(item => item.Kind == SpaceInsightKind.HibernationFile)
+                .ToList();
+            foreach (SpaceInsightViewModel item in hibernationInsights)
+            {
+                SpaceInsights.Remove(item);
+            }
+        }
+
         NotifySpaceInsightsChanged();
+        _isHibernationEnabled = false;
+        _hibernationFileBytes = 0L;
+        NotifyHibernationPropertiesChanged();
+        NotifyAdvancedExtraBytesChanged();
         SetSuccessTransientNotice(
             PortableTextKeys.DisableHibernationSuccessFormat,
             DriftAnalyzer.FormatBytes(Math.Max(0L, result.EstimatedBytesFreed)));
@@ -662,6 +1158,81 @@ public sealed class MainViewModel : INotifyPropertyChanged
             .SelectMany(category => category.GetSelectedSubItemIds())
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
+    private static (HashSet<string> CategoryIds, HashSet<string> SubItemIds) CollectSmartCleanSelections(
+        PortableScanResult scanResult)
+    {
+        HashSet<string> categoryIds = new(StringComparer.OrdinalIgnoreCase);
+        HashSet<string> subItemIds = new(StringComparer.OrdinalIgnoreCase);
+
+        foreach (PortableCategoryScanItem category in scanResult.Categories)
+        {
+            if (!category.IsSmartCleanSafe
+                || !category.IsSelectable
+                || category.BlockReason != PortableCategoryBlockReason.None
+                || category.Kind is PortableCategoryKind.RecycleBin or PortableCategoryKind.RecycleBinAged)
+            {
+                continue;
+            }
+
+            if (category.Kind == PortableCategoryKind.HeuristicAppCaches)
+            {
+                List<string> highSubIds = category.SubItems
+                    .Where(subItem => subItem.Confidence == HeuristicConfidence.High && subItem.IsSelectable)
+                    .Select(subItem => subItem.Id)
+                    .ToList();
+
+                if (highSubIds.Count == 0)
+                {
+                    continue;
+                }
+
+                categoryIds.Add(category.Id);
+                foreach (string subId in highSubIds)
+                {
+                    subItemIds.Add(subId);
+                }
+
+                continue;
+            }
+
+            categoryIds.Add(category.Id);
+        }
+
+        return (categoryIds, subItemIds);
+    }
+
+    private static List<PortableCategoryScanItem> ExtractBlockedBrowsers(
+        IReadOnlyList<PortableCategoryScanItem> scannedItems) =>
+        scannedItems
+            .Where(category => category.BlockReason == PortableCategoryBlockReason.BrowserRunning)
+            .ToList();
+
+    private static HashSet<string> CollectUnblockedBrowserIds(
+        IReadOnlyList<PortableCategoryScanItem> scannedItems,
+        IReadOnlySet<string> previouslyBlockedIds) =>
+        scannedItems
+            .Where(category =>
+                previouslyBlockedIds.Contains(category.Id)
+                && category.BlockReason == PortableCategoryBlockReason.None
+                && category.IsSelectable
+                && category.IsSmartCleanSafe)
+            .Select(category => category.Id)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    private static List<string> ResolveStillRunningBrowserTitleKeys(
+        IReadOnlyList<PortableCategoryScanItem> remainingBlocked,
+        IReadOnlySet<string> previouslyBlockedIds)
+    {
+        List<string> matchingKeys = remainingBlocked
+            .Where(category => previouslyBlockedIds.Contains(category.Id))
+            .Select(category => category.TitleKey)
+            .ToList();
+
+        return matchingKeys.Count > 0
+            ? matchingKeys
+            : remainingBlocked.Select(category => category.TitleKey).ToList();
+    }
+
     private void OnScanProgress(PortableScanProgress progress)
     {
         _activeProgressCategoryTitleKey = progress.CurrentCategoryTitleKey;
@@ -682,17 +1253,24 @@ public sealed class MainViewModel : INotifyPropertyChanged
         OnPropertyChanged(nameof(CleaningFreedSoFarText));
     }
 
-    private void ApplyScanResult(PortableScanResult scanResult)
+    private void ApplyScanResult(
+        PortableScanResult scanResult,
+        PortableReviewTab targetTab = PortableReviewTab.SafeCleanup)
     {
         _lastScanResult = scanResult;
+        _cleanedCategoryIds.Clear();
         _discoveredBytes = Math.Max(0L, scanResult.TotalReclaimableBytes);
         ApplyDriveSpace(scanResult.DriveSpace);
         RebuildCategoryCards(scanResult.Categories);
         RebuildSpaceInsights(scanResult.SpaceInsights, scanResult.IsElevated);
         RebuildHealthDiagnostics(scanResult.HealthDiagnostics);
         RebuildDevRelocationState(scanResult.DevRelocation);
-        ActiveReviewTab = PortableReviewTab.SafeCleanup;
+        RebuildRecycleBinFullState(scanResult);
+        RebuildHibernationState(scanResult);
+        SetBlockedBrowsers(ExtractBlockedBrowsers(scanResult.Categories));
+        ActiveReviewTab = targetTab;
         OnPropertyChanged(nameof(DiscoveredTotalText));
+        NotifyAdvancedExtraBytesChanged();
     }
 
     private void RebuildCategoryCards(IReadOnlyList<PortableCategoryScanItem> scannedItems)
@@ -701,6 +1279,12 @@ public sealed class MainViewModel : INotifyPropertyChanged
         foreach (PortableCategoryScanItem scanItem in scannedItems)
         {
             if (!scanItem.IsVisible)
+            {
+                continue;
+            }
+
+            if (scanItem.Kind == PortableCategoryKind.HeuristicAppCaches
+                && !scanItem.SubItems.Any(subItem => subItem.Confidence == HeuristicConfidence.High))
             {
                 continue;
             }
@@ -752,6 +1336,171 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
         SelectedRelocationDrive = EligibleRelocationDrives.FirstOrDefault();
         NotifyDevRelocationPropertiesChanged();
+    }
+
+    private void RebuildRecycleBinFullState(PortableScanResult scanResult)
+    {
+        _hasRecycleBinDetailsSnapshot = scanResult.RecycleBinDetails is not null;
+        if (scanResult.RecycleBinDetails is not null)
+        {
+            _recycleBinTotalItemCount = Math.Max(0L, scanResult.RecycleBinDetails.TotalItemCount);
+            _recycleBinTotalSizeBytes = Math.Max(0L, scanResult.RecycleBinDetails.TotalSizeBytes);
+            _recycleBinRecentFileNames = scanResult.RecycleBinDetails.RecentOriginalFileNames.ToList();
+        }
+        else
+        {
+            PortableCategoryScanItem? recycleCategory = scanResult.Categories
+                .FirstOrDefault(category => category.Kind == PortableCategoryKind.RecycleBin);
+            _recycleBinTotalItemCount = Math.Max(0L, recycleCategory?.ItemCount ?? 0L);
+            _recycleBinTotalSizeBytes = Math.Max(0L, recycleCategory?.ReclaimableBytes ?? 0L);
+            _recycleBinRecentFileNames = [];
+        }
+
+        NotifyRecycleBinFullPropertiesChanged();
+    }
+
+    private void RebuildHibernationState(PortableScanResult scanResult)
+    {
+        SpaceInsightItem? hibernationInsight = scanResult.SpaceInsights
+            .FirstOrDefault(insight => insight.Kind == SpaceInsightKind.HibernationFile);
+
+        _isHibernationEnabled = scanResult.IsHibernationEnabled || hibernationInsight is not null;
+        _hibernationFileBytes = scanResult.HibernationFileBytes > 0
+            ? scanResult.HibernationFileBytes
+            : Math.Max(0L, hibernationInsight?.SizeBytes ?? 0L);
+
+        NotifyHibernationPropertiesChanged();
+    }
+
+    private void RecordCleanedCategories(IReadOnlySet<string> cleanedIds)
+    {
+        foreach (string id in cleanedIds)
+        {
+            _cleanedCategoryIds.Add(id);
+        }
+
+        foreach (CategoryCardViewModel card in Categories)
+        {
+            if (cleanedIds.Contains(card.Id))
+            {
+                card.MarkCleared();
+            }
+        }
+
+        NotifyAdvancedExtraBytesChanged();
+    }
+
+    private PortableCleanResult CreateZeroFreedCleanResult(PortableScanResult scanResult)
+    {
+        PortableCleanAuditReport report = new()
+        {
+            SchemaVersion = 1,
+            CleanedAtUtc = DateTime.UtcNow,
+            MachineName = scanResult.MachineName,
+            TargetDrive = scanResult.TargetDrive,
+            WasElevated = scanResult.IsElevated,
+            TotalBytesFreed = 0L,
+            FreeSpaceBeforeBytes = scanResult.DriveSpace.FreeBytes,
+            FreeSpaceAfterBytes = scanResult.DriveSpace.FreeBytes,
+            TotalDeletedCount = 0,
+            TotalLockedSkippedCount = 0,
+            TotalGuardrailRejectedCount = 0,
+            CategoryOutcomes = []
+        };
+
+        return new PortableCleanResult
+        {
+            AuditReport = report,
+            UpdatedDriveSpace = scanResult.DriveSpace,
+            AuditLogPath = null,
+            SavedAuditToUsb = false,
+            IsReadOnlyFallback = _storageManager.IsReadOnlyFallback || _engine.IsReadOnlyUsbFallback
+        };
+    }
+
+    private static PortableCleanResult MergeCleanResults(
+        PortableCleanResult? previous,
+        PortableCleanResult next)
+    {
+        if (previous is null)
+        {
+            return next;
+        }
+
+        PortableCleanAuditReport prevReport = previous.AuditReport;
+        PortableCleanAuditReport nextReport = next.AuditReport;
+
+        List<PortableCategoryAuditEntry> combinedOutcomes =
+            [.. prevReport.CategoryOutcomes, .. nextReport.CategoryOutcomes];
+
+        PortableCleanAuditReport mergedReport = new()
+        {
+            SchemaVersion = nextReport.SchemaVersion,
+            CleanedAtUtc = nextReport.CleanedAtUtc,
+            MachineName = nextReport.MachineName,
+            TargetDrive = nextReport.TargetDrive,
+            WasElevated = nextReport.WasElevated || prevReport.WasElevated,
+            TotalBytesFreed = prevReport.TotalBytesFreed + nextReport.TotalBytesFreed,
+            FreeSpaceBeforeBytes = prevReport.FreeSpaceBeforeBytes,
+            FreeSpaceAfterBytes = next.UpdatedDriveSpace.FreeBytes,
+            TotalDeletedCount = prevReport.TotalDeletedCount + nextReport.TotalDeletedCount,
+            TotalLockedSkippedCount = prevReport.TotalLockedSkippedCount + nextReport.TotalLockedSkippedCount,
+            TotalGuardrailRejectedCount = prevReport.TotalGuardrailRejectedCount + nextReport.TotalGuardrailRejectedCount,
+            CategoryOutcomes = combinedOutcomes
+        };
+
+        string? auditPath = !string.IsNullOrWhiteSpace(next.AuditLogPath)
+            ? next.AuditLogPath
+            : previous.AuditLogPath;
+
+        return new PortableCleanResult
+        {
+            AuditReport = mergedReport,
+            UpdatedDriveSpace = next.UpdatedDriveSpace,
+            AuditLogPath = auditPath,
+            SavedAuditToUsb = next.SavedAuditToUsb || previous.SavedAuditToUsb,
+            IsReadOnlyFallback = next.IsReadOnlyFallback || previous.IsReadOnlyFallback
+        };
+    }
+
+    private long CalculateAdvancedExtraBytes()
+    {
+        if (_lastScanResult is null)
+        {
+            return 0L;
+        }
+
+        long extraBytes = 0L;
+        long recycleCategoryBytes = 0L;
+
+        foreach (PortableCategoryScanItem category in _lastScanResult.Categories)
+        {
+            if (!category.IsVisible || _cleanedCategoryIds.Contains(category.Id))
+            {
+                continue;
+            }
+
+            bool isRecycleCategory = category.Kind is PortableCategoryKind.RecycleBin or PortableCategoryKind.RecycleBinAged;
+            if (isRecycleCategory)
+            {
+                recycleCategoryBytes = Math.Max(recycleCategoryBytes, Math.Max(0L, category.ReclaimableBytes));
+                continue;
+            }
+
+            if (!category.IsSmartCleanSafe && category.ReclaimableBytes > 0)
+            {
+                extraBytes += category.ReclaimableBytes;
+            }
+        }
+
+        extraBytes += Math.Max(recycleCategoryBytes, Math.Max(0L, _recycleBinTotalSizeBytes));
+
+        if (_isHibernationEnabled && _hibernationFileBytes > 0)
+        {
+            extraBytes += _hibernationFileBytes;
+        }
+
+        return extraBytes;
     }
 
     private void ApplyCleanResult(PortableCleanResult cleanResult)
@@ -823,7 +1572,9 @@ public sealed class MainViewModel : INotifyPropertyChanged
         OnPropertyChanged(nameof(IsReview));
         OnPropertyChanged(nameof(IsCleaning));
         OnPropertyChanged(nameof(IsSummary));
+        OnPropertyChanged(nameof(ShowSafeCleanupActionBar));
         OnPropertyChanged(nameof(IsBusy));
+        OnPropertyChanged(nameof(ShowElapsedTime));
         OnPropertyChanged(nameof(Step1State));
         OnPropertyChanged(nameof(Step2State));
         OnPropertyChanged(nameof(Step3State));
@@ -831,7 +1582,21 @@ public sealed class MainViewModel : INotifyPropertyChanged
         OnPropertyChanged(nameof(CanCleanNow));
         OnPropertyChanged(nameof(ShowNothingSelectedHint));
         OnPropertyChanged(nameof(CanRelocateDevCaches));
+        OnPropertyChanged(nameof(CanEmptyRecycleBinFull));
+        OnPropertyChanged(nameof(CanToggleHibernation));
         RaiseWorkflowCommandStates();
+    }
+
+    private void SetSmartCleanFlowActive(bool isActive)
+    {
+        if (_isSmartCleanFlowActive == isActive)
+        {
+            return;
+        }
+
+        _isSmartCleanFlowActive = isActive;
+        OnPropertyChanged(nameof(IsSmartCleanFlowActive));
+        OnPropertyChanged(nameof(ProgressStatusText));
     }
 
     private void SetRelocatingDevCaches(bool isRelocating)
@@ -858,11 +1623,26 @@ public sealed class MainViewModel : INotifyPropertyChanged
         NotifyBusyStateChanged();
     }
 
+    private void SetEmptyingRecycleBinFull(bool isEmptying)
+    {
+        if (_isEmptyingRecycleBinFull == isEmptying)
+        {
+            return;
+        }
+
+        _isEmptyingRecycleBinFull = isEmptying;
+        OnPropertyChanged(nameof(IsEmptyingRecycleBinFull));
+        NotifyBusyStateChanged();
+    }
+
     private void NotifyBusyStateChanged()
     {
         OnPropertyChanged(nameof(IsBusy));
+        OnPropertyChanged(nameof(ShowElapsedTime));
         OnPropertyChanged(nameof(CanCleanNow));
         OnPropertyChanged(nameof(CanRelocateDevCaches));
+        OnPropertyChanged(nameof(CanEmptyRecycleBinFull));
+        OnPropertyChanged(nameof(CanToggleHibernation));
         RaiseWorkflowCommandStates();
     }
 
@@ -878,15 +1658,27 @@ public sealed class MainViewModel : INotifyPropertyChanged
         OnPropertyChanged(nameof(CleaningFreedSoFarText));
     }
 
+    private void ResetCleanPhaseProgress()
+    {
+        _activeProgressCategoryTitleKey = null;
+        _progressPercent = 0d;
+        _bytesFreedSoFar = 0L;
+
+        NotifyProgressChanged();
+        OnPropertyChanged(nameof(CleaningFreedSoFarText));
+    }
+
     private CancellationTokenSource BeginActiveOperation()
     {
         CancellationTokenSource cts = new();
         _activeOperationCts = cts;
+        StartElapsedTimer();
         return cts;
     }
 
     private void EndActiveOperation(CancellationTokenSource completedCts)
     {
+        StopElapsedTimer();
         if (ReferenceEquals(_activeOperationCts, completedCts))
         {
             _activeOperationCts = null;
@@ -895,9 +1687,122 @@ public sealed class MainViewModel : INotifyPropertyChanged
         RaiseWorkflowCommandStates();
     }
 
+    private void StartElapsedTimer()
+    {
+        StopElapsedTimer();
+        Interlocked.Exchange(ref _elapsedSeconds, 0);
+        NotifyElapsedTimeChanged();
+
+        SynchronizationContext? uiContext = SynchronizationContext.Current;
+        Timer? createdTimer = null;
+        createdTimer = new Timer(
+            _ => DispatchElapsedTimerTick(createdTimer, uiContext),
+            state: null,
+            dueTime: Timeout.InfiniteTimeSpan,
+            period: Timeout.InfiniteTimeSpan);
+
+        _elapsedTimer = createdTimer;
+        createdTimer.Change(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
+        OnPropertyChanged(nameof(ShowElapsedTime));
+    }
+
+    private void DispatchElapsedTimerTick(Timer? sourceTimer, SynchronizationContext? uiContext)
+    {
+        if (sourceTimer is null || !ReferenceEquals(_elapsedTimer, sourceTimer))
+        {
+            return;
+        }
+
+        if (uiContext is not null)
+        {
+            uiContext.Post(_ => ApplyElapsedTimerTick(sourceTimer), null);
+            return;
+        }
+
+        ApplyElapsedTimerTick(sourceTimer);
+    }
+
+    private void ApplyElapsedTimerTick(Timer sourceTimer)
+    {
+        if (!ReferenceEquals(_elapsedTimer, sourceTimer))
+        {
+            return;
+        }
+
+        Interlocked.Increment(ref _elapsedSeconds);
+        NotifyElapsedTimeChanged();
+    }
+
+    private void StopElapsedTimer()
+    {
+        Timer? activeTimer = Interlocked.Exchange(ref _elapsedTimer, null);
+        activeTimer?.Dispose();
+        OnPropertyChanged(nameof(ShowElapsedTime));
+    }
+
+    private void NotifyElapsedTimeChanged()
+    {
+        OnPropertyChanged(nameof(ElapsedSeconds));
+        OnPropertyChanged(nameof(ElapsedTimeFormatted));
+        OnPropertyChanged(nameof(ElapsedTimeText));
+    }
+
+    private void SetBlockedBrowsers(List<PortableCategoryScanItem> blockedBrowsers)
+    {
+        _blockedBrowserCategories = blockedBrowsers;
+        NotifyBlockedBrowsersChanged();
+    }
+
+    private void NotifyBlockedBrowsersChanged()
+    {
+        OnPropertyChanged(nameof(HasBlockedBrowsersAfterClean));
+        OnPropertyChanged(nameof(BlockedBrowserEstimatedBytes));
+        OnPropertyChanged(nameof(BlockedBrowserNamesText));
+        OnPropertyChanged(nameof(BrowserRetryBannerText));
+        RetryBlockedBrowsersCommand.RaiseCanExecuteChanged();
+    }
+
+    private void NotifyRecycleBinFullPropertiesChanged()
+    {
+        OnPropertyChanged(nameof(HasFullRecycleBinSection));
+        OnPropertyChanged(nameof(RecycleBinTotalItemCount));
+        OnPropertyChanged(nameof(RecycleBinTotalSizeBytes));
+        OnPropertyChanged(nameof(RecycleBinTotalSizeText));
+        OnPropertyChanged(nameof(RecycleBinSummaryText));
+        OnPropertyChanged(nameof(RecycleBinRecentFileNames));
+        OnPropertyChanged(nameof(HasRecycleBinRecentFileNames));
+        OnPropertyChanged(nameof(CanEmptyRecycleBinFull));
+        EmptyRecycleBinFullCommand.RaiseCanExecuteChanged();
+    }
+
+    private void NotifyHibernationPropertiesChanged()
+    {
+        OnPropertyChanged(nameof(IsHibernationEnabled));
+        OnPropertyChanged(nameof(HibernationFileBytes));
+        OnPropertyChanged(nameof(HibernationDescriptionText));
+        OnPropertyChanged(nameof(HibernationToggleButtonText));
+        OnPropertyChanged(nameof(CanToggleHibernation));
+        OnPropertyChanged(nameof(ShowHibernationRequiresAdmin));
+        ToggleHibernationCommand.RaiseCanExecuteChanged();
+    }
+
+    private void NotifyAdvancedExtraBytesChanged()
+    {
+        OnPropertyChanged(nameof(AdvancedExtraBytes));
+        OnPropertyChanged(nameof(HasAdvancedExtraBytes));
+        OnPropertyChanged(nameof(AdvancedExtraBytesBadgeText));
+    }
+
     private void RaiseWorkflowCommandStates()
     {
         ElevateCommand.RaiseCanExecuteChanged();
+        SmartCleanCommand.RaiseCanExecuteChanged();
+        OpenAdvancedOptionsCommand.RaiseCanExecuteChanged();
+        OpenSpaceInsightsCommand.RaiseCanExecuteChanged();
+        BackToSimpleHomeCommand.RaiseCanExecuteChanged();
+        RetryBlockedBrowsersCommand.RaiseCanExecuteChanged();
+        EmptyRecycleBinFullCommand.RaiseCanExecuteChanged();
+        ToggleHibernationCommand.RaiseCanExecuteChanged();
         ScanCommand.RaiseCanExecuteChanged();
         CancelCommand.RaiseCanExecuteChanged();
         CleanCommand.RaiseCanExecuteChanged();
@@ -914,6 +1819,16 @@ public sealed class MainViewModel : INotifyPropertyChanged
     {
         _transientNoticeKey = noticeKey;
         _transientNoticeArgs = args;
+        _transientNoticeTitleKeys = [];
+        _isTransientNoticeSuccess = false;
+        NotifyTransientNoticeChanged();
+    }
+
+    private void SetWarningTransientNoticeWithTitleKeys(string noticeKey, IReadOnlyList<string> titleKeys)
+    {
+        _transientNoticeKey = noticeKey;
+        _transientNoticeArgs = [];
+        _transientNoticeTitleKeys = titleKeys;
         _isTransientNoticeSuccess = false;
         NotifyTransientNoticeChanged();
     }
@@ -922,6 +1837,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
     {
         _transientNoticeKey = noticeKey;
         _transientNoticeArgs = args;
+        _transientNoticeTitleKeys = [];
         _isTransientNoticeSuccess = true;
         NotifyTransientNoticeChanged();
     }
@@ -935,8 +1851,25 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
         _transientNoticeKey = null;
         _transientNoticeArgs = [];
+        _transientNoticeTitleKeys = [];
         _isTransientNoticeSuccess = false;
         NotifyTransientNoticeChanged();
+    }
+
+    private string FormatTransientNoticeText()
+    {
+        if (_transientNoticeKey is null)
+        {
+            return string.Empty;
+        }
+
+        if (_transientNoticeTitleKeys.Count > 0)
+        {
+            string localizedNames = string.Join(", ", _transientNoticeTitleKeys.Select(key => Loc[key]));
+            return Loc.Format(_transientNoticeKey, localizedNames);
+        }
+
+        return FormatLocalizedMessage(_transientNoticeKey, _transientNoticeArgs);
     }
 
     private void NotifyTransientNoticeChanged()
@@ -1016,11 +1949,18 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     private void NotifySummaryPropertiesChanged()
     {
+        OnPropertyChanged(nameof(SummaryTotalBytesFreed));
+        OnPropertyChanged(nameof(ShowSummaryFreedHeadline));
+        OnPropertyChanged(nameof(ShowSummaryNothingFoundNote));
+        OnPropertyChanged(nameof(FreeSpaceBeforeBytes));
+        OnPropertyChanged(nameof(FreeSpaceAfterBytes));
+        OnPropertyChanged(nameof(SummaryBeforeAfterText));
         OnPropertyChanged(nameof(SummaryFreedHeadline));
         OnPropertyChanged(nameof(SummaryFreeNowText));
         OnPropertyChanged(nameof(SummaryDetailsText));
         OnPropertyChanged(nameof(SummaryAuditPath));
         OnPropertyChanged(nameof(HasAuditPath));
+        OnPropertyChanged(nameof(ShowSummaryAuditBox));
         OnPropertyChanged(nameof(SummaryAuditStatusText));
     }
 
@@ -1041,16 +1981,26 @@ public sealed class MainViewModel : INotifyPropertyChanged
         string localizedCategory = ResolveLocalizedKeyOrLiteral(_activeProgressCategoryTitleKey);
         if (IsScanning)
         {
-            return string.IsNullOrEmpty(localizedCategory)
-                ? Loc[PortableTextKeys.ScanButton]
-                : Loc.Format(PortableTextKeys.ScanningCategoryFormat, localizedCategory);
+            if (string.IsNullOrEmpty(localizedCategory))
+            {
+                return _isSmartCleanFlowActive
+                    ? Loc[PortableTextKeys.SmartScanRunningStatus]
+                    : Loc[PortableTextKeys.ScanButton];
+            }
+
+            return Loc.Format(PortableTextKeys.ScanningCategoryFormat, localizedCategory);
         }
 
         if (IsCleaning)
         {
-            return string.IsNullOrEmpty(localizedCategory)
-                ? Loc[PortableTextKeys.CleanNowButton]
-                : Loc.Format(PortableTextKeys.CleaningCategoryFormat, localizedCategory);
+            if (string.IsNullOrEmpty(localizedCategory))
+            {
+                return _isSmartCleanFlowActive
+                    ? Loc[PortableTextKeys.SmartCleanRunningStatus]
+                    : Loc[PortableTextKeys.CleanNowButton];
+            }
+
+            return Loc.Format(PortableTextKeys.CleaningCategoryFormat, localizedCategory);
         }
 
         return string.Empty;

@@ -378,7 +378,7 @@ public sealed class PortableUiLocalizationAndViewModelTests
                     LocalizationCatalog.Get(PortableLanguage.English, PortableTextKeys.AppTitle),
                     window.Title);
 
-                TextBlock heroTitleBlock = FindRequiredBoundElement<TextBlock>(window, TextBlock.TextProperty, "Loc[HeroTitle]");
+                TextBlock heroTitleBlock = FindRequiredBoundElement<TextBlock>(window, TextBlock.TextProperty, "Loc[HeroSimpleTitle]");
                 TextBlock safetyBannerBlock = FindRequiredBoundElement<TextBlock>(window, TextBlock.TextProperty, "Loc[SafetyBannerText]");
                 Border languageSwitcherBorder = FindRequiredBoundElement<Border>(window, FrameworkElement.ToolTipProperty, "Loc[LanguageToggleTooltip]");
                 TextBox auditPathBox = FindRequiredBoundElement<TextBox>(window, TextBox.TextProperty, nameof(MainViewModel.SummaryAuditPath));
@@ -398,7 +398,7 @@ public sealed class PortableUiLocalizationAndViewModelTests
                 ];
 
                 Assert.Equal(
-                    LocalizationCatalog.Get(PortableLanguage.English, PortableTextKeys.HeroTitle),
+                    LocalizationCatalog.Get(PortableLanguage.English, PortableTextKeys.HeroSimpleTitle),
                     heroTitleBlock.Text);
 
                 viewModel.SetArabicCommand.Execute(null);
@@ -408,7 +408,7 @@ public sealed class PortableUiLocalizationAndViewModelTests
                 Assert.Equal(FlowDirection.RightToLeft, heroTitleBlock.FlowDirection);
                 Assert.Equal(FlowDirection.RightToLeft, safetyBannerBlock.FlowDirection);
                 Assert.Equal(
-                    LocalizationCatalog.Get(PortableLanguage.Arabic, PortableTextKeys.HeroTitle),
+                    LocalizationCatalog.Get(PortableLanguage.Arabic, PortableTextKeys.HeroSimpleTitle),
                     heroTitleBlock.Text);
                 Assert.Equal(
                     LocalizationCatalog.Get(PortableLanguage.Arabic, PortableTextKeys.SafetyBannerText),
@@ -429,7 +429,7 @@ public sealed class PortableUiLocalizationAndViewModelTests
                 Assert.Equal(FlowDirection.LeftToRight, window.FlowDirection);
                 Assert.Equal(FlowDirection.LeftToRight, heroTitleBlock.FlowDirection);
                 Assert.Equal(
-                    LocalizationCatalog.Get(PortableLanguage.English, PortableTextKeys.HeroTitle),
+                    LocalizationCatalog.Get(PortableLanguage.English, PortableTextKeys.HeroSimpleTitle),
                     heroTitleBlock.Text);
                 Assert.Equal(
                     LocalizationCatalog.Get(PortableLanguage.English, PortableTextKeys.SafetyBannerText),

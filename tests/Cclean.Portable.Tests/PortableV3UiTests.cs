@@ -241,15 +241,16 @@ public sealed class PortableV3UiTests
         CategoryCardViewModel card = Assert.Single(viewModel.Categories);
         Assert.Equal(PortableCategoryKind.HeuristicAppCaches, card.Kind);
         Assert.True(card.HasSubItems);
-        Assert.Equal(3, card.SubItems.Count);
+        Assert.Equal(2, card.SubItems.Count);
+        Assert.DoesNotContain(
+            card.SubItems,
+            item => string.Equals(item.Id, "sub-medium-design", StringComparison.OrdinalIgnoreCase));
 
         DiscoveredSubItemViewModel highSub = FindSubItem(card, "sub-high-electron");
-        DiscoveredSubItemViewModel mediumSub = FindSubItem(card, "sub-medium-design");
         DiscoveredSubItemViewModel blockedSub = FindSubItem(card, "sub-blocked-slack");
 
         Assert.True(card.IsSelected);
         Assert.True(highSub.IsSelected);
-        Assert.False(mediumSub.IsSelected);
         Assert.False(blockedSub.IsSelected);
         Assert.True(blockedSub.HasBlockingProcesses);
         Assert.Equal("Slack", blockedSub.BlockingProcessesText);
@@ -262,19 +263,7 @@ public sealed class PortableV3UiTests
         Assert.NotEqual(DriftAnalyzer.FormatBytes(240 * MiB), viewModel.SelectedTotalText);
         Assert.Equal(DriftAnalyzer.FormatBytes(100 * MiB), card.SizeText);
 
-        mediumSub.IsSelected = true;
-
-        Assert.True(card.IsSelected);
-        Assert.Equal(180 * MiB, card.SelectedReclaimableBytes);
-        Assert.Equal(DriftAnalyzer.FormatBytes(180 * MiB), viewModel.SelectedTotalText);
-
         highSub.IsSelected = false;
-
-        Assert.True(card.IsSelected);
-        Assert.Equal(80 * MiB, card.SelectedReclaimableBytes);
-        Assert.Equal(DriftAnalyzer.FormatBytes(80 * MiB), viewModel.SelectedTotalText);
-
-        mediumSub.IsSelected = false;
 
         Assert.False(card.IsSelected);
         Assert.Equal(0L, card.SelectedReclaimableBytes);
@@ -286,15 +275,24 @@ public sealed class PortableV3UiTests
 
         Assert.True(card.IsSelected);
         Assert.True(highSub.IsSelected);
-        Assert.True(mediumSub.IsSelected);
         Assert.False(blockedSub.IsSelected);
-        Assert.Equal(DriftAnalyzer.FormatBytes(180 * MiB), viewModel.SelectedTotalText);
+        Assert.Equal(100 * MiB, card.SelectedReclaimableBytes);
+        Assert.Equal(DriftAnalyzer.FormatBytes(100 * MiB), viewModel.SelectedTotalText);
+        Assert.True(viewModel.CanCleanNow);
+        Assert.False(viewModel.ShowNothingSelectedHint);
 
-        mediumSub.IsSelected = false;
+        card.IsSelected = false;
+
+        Assert.False(card.IsSelected);
+        Assert.False(highSub.IsSelected);
+        Assert.False(blockedSub.IsSelected);
+        Assert.Equal(0L, card.SelectedReclaimableBytes);
+        Assert.False(viewModel.CanCleanNow);
+
+        highSub.IsSelected = true;
 
         Assert.True(card.IsSelected);
         Assert.True(highSub.IsSelected);
-        Assert.False(mediumSub.IsSelected);
         Assert.False(blockedSub.IsSelected);
         Assert.Equal(DriftAnalyzer.FormatBytes(100 * MiB), viewModel.SelectedTotalText);
 
@@ -305,7 +303,7 @@ public sealed class PortableV3UiTests
         Assert.Equal(PortableCategoryIds.SmartDiscoveredAppCaches, Assert.Single(engine.LastCleanedCategoryIds));
         Assert.NotNull(engine.LastCleanedSubItemIds);
         Assert.Equal(highSub.Id, Assert.Single(engine.LastCleanedSubItemIds));
-        Assert.DoesNotContain(mediumSub.Id, engine.LastCleanedSubItemIds);
+        Assert.DoesNotContain("sub-medium-design", engine.LastCleanedSubItemIds);
         Assert.DoesNotContain(blockedSub.Id, engine.LastCleanedSubItemIds);
     }
 
@@ -886,12 +884,13 @@ public sealed class PortableV3UiTests
         Assert.Equal(LocalizationCatalog.Get(language, PortableTextKeys.CatWindowsOldWarning), windowsOldCard.WarningNoteText);
         Assert.Equal(LocalizationCatalog.Get(language, PortableTextKeys.SubItemsExpandHint), heuristicCard.SubItemsExpandHintText);
 
+        Assert.Equal(2, heuristicCard.SubItems.Count);
+        Assert.DoesNotContain(
+            heuristicCard.SubItems,
+            item => string.Equals(item.Id, "sub-medium-design", StringComparison.OrdinalIgnoreCase));
         Assert.Equal(
             LocalizationCatalog.Get(language, PortableTextKeys.BadgeHighConfidence),
             FindSubItem(heuristicCard, "sub-high-electron").ConfidenceBadgeText);
-        Assert.Equal(
-            LocalizationCatalog.Get(language, PortableTextKeys.BadgeMediumConfidence),
-            FindSubItem(heuristicCard, "sub-medium-design").ConfidenceBadgeText);
         Assert.Equal(
             LocalizationCatalog.Get(language, PortableTextKeys.BadgeCloseBrowser),
             FindSubItem(heuristicCard, "sub-blocked-slack").ConfidenceBadgeText);

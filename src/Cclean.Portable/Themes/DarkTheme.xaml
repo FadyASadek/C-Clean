@@ -52,6 +52,160 @@
     <SolidColorBrush x:Key="MutedPillBrush" Color="#1B263B" />
     <SolidColorBrush x:Key="MutedPillBorderBrush" Color="#334155" />
 
+    <!-- Official Pure-XAML Vector Brand Logo (matches Assets/cclean.ico) -->
+    <DrawingImage x:Key="BrandLogoDrawingImage">
+        <DrawingImage.Drawing>
+            <DrawingGroup>
+                <!-- Lock 100x100 square layout bounds -->
+                <GeometryDrawing Brush="Transparent">
+                    <GeometryDrawing.Geometry>
+                        <RectangleGeometry Rect="0,0,100,100" />
+                    </GeometryDrawing.Geometry>
+                </GeometryDrawing>
+
+                <!-- Clipped Squircle Interior -->
+                <DrawingGroup>
+                    <DrawingGroup.ClipGeometry>
+                        <RectangleGeometry Rect="4,4,92,92" RadiusX="20.7" RadiusY="20.7" />
+                    </DrawingGroup.ClipGeometry>
+
+                    <!-- Dark-Navy Squircle Background -->
+                    <GeometryDrawing>
+                        <GeometryDrawing.Brush>
+                            <LinearGradientBrush StartPoint="0.5,0" EndPoint="0.5,1">
+                                <GradientStop Color="#0B1120" Offset="0.0" />
+                                <GradientStop Color="#131C31" Offset="1.0" />
+                            </LinearGradientBrush>
+                        </GeometryDrawing.Brush>
+                        <GeometryDrawing.Geometry>
+                            <RectangleGeometry Rect="4,4,92,92" RadiusX="20.7" RadiusY="20.7" />
+                        </GeometryDrawing.Geometry>
+                    </GeometryDrawing>
+
+                    <!-- Ambient Emerald Shield Aura -->
+                    <GeometryDrawing>
+                        <GeometryDrawing.Brush>
+                            <RadialGradientBrush Center="0.5,0.5" GradientOrigin="0.5,0.5" RadiusX="0.5" RadiusY="0.5">
+                                <GradientStop Color="#2810B981" Offset="0.0" />
+                                <GradientStop Color="#0010B981" Offset="1.0" />
+                            </RadialGradientBrush>
+                        </GeometryDrawing.Brush>
+                        <GeometryDrawing.Geometry>
+                            <EllipseGeometry Center="46.8,50" RadiusX="46" RadiusY="46" />
+                        </GeometryDrawing.Geometry>
+                    </GeometryDrawing>
+
+                    <!-- Ambient Cyan Spark Aura -->
+                    <GeometryDrawing>
+                        <GeometryDrawing.Brush>
+                            <RadialGradientBrush Center="0.5,0.5" GradientOrigin="0.5,0.5" RadiusX="0.5" RadiusY="0.5">
+                                <GradientStop Color="#3038BDF8" Offset="0.0" />
+                                <GradientStop Color="#0038BDF8" Offset="1.0" />
+                            </RadialGradientBrush>
+                        </GeometryDrawing.Brush>
+                        <GeometryDrawing.Geometry>
+                            <EllipseGeometry Center="78.8,20.8" RadiusX="34" RadiusY="34" />
+                        </GeometryDrawing.Geometry>
+                    </GeometryDrawing>
+
+                    <!-- Shield Soft Glow Underlay -->
+                    <GeometryDrawing Geometry="M 46.8,16.5 Q 60.69,20.33 71.6,25.2 C 71.6,56.0 63.17,74.3 46.8,84.8 C 30.43,74.3 22.0,56.0 22.0,25.2 Q 32.91,20.33 46.8,16.5 Z">
+                        <GeometryDrawing.Pen>
+                            <Pen Thickness="9.0" LineJoin="Round" StartLineCap="Round" EndLineCap="Round">
+                                <Pen.Brush>
+                                    <LinearGradientBrush StartPoint="0,1" EndPoint="1,0">
+                                        <GradientStop Color="#2610B981" Offset="0.0" />
+                                        <GradientStop Color="#2414B8A6" Offset="0.52" />
+                                        <GradientStop Color="#2838BDF8" Offset="1.0" />
+                                    </LinearGradientBrush>
+                                </Pen.Brush>
+                            </Pen>
+                        </GeometryDrawing.Pen>
+                    </GeometryDrawing>
+
+                    <!-- Geometric Shield (Translucent Emerald Fill + Emerald-to-Cyan Gradient Rim) -->
+                    <GeometryDrawing Geometry="M 46.8,16.5 Q 60.69,20.33 71.6,25.2 C 71.6,56.0 63.17,74.3 46.8,84.8 C 30.43,74.3 22.0,56.0 22.0,25.2 Q 32.91,20.33 46.8,16.5 Z">
+                        <GeometryDrawing.Brush>
+                            <LinearGradientBrush StartPoint="0.5,0" EndPoint="0.5,1">
+                                <GradientStop Color="#3610B981" Offset="0.0" />
+                                <GradientStop Color="#160E7490" Offset="1.0" />
+                            </LinearGradientBrush>
+                        </GeometryDrawing.Brush>
+                        <GeometryDrawing.Pen>
+                            <Pen Thickness="5.2" LineJoin="Round" StartLineCap="Round" EndLineCap="Round">
+                                <Pen.Brush>
+                                    <LinearGradientBrush StartPoint="0,1" EndPoint="1,0">
+                                        <GradientStop Color="#10B981" Offset="0.0" />
+                                        <GradientStop Color="#14B8A6" Offset="0.52" />
+                                        <GradientStop Color="#38BDF8" Offset="1.0" />
+                                    </LinearGradientBrush>
+                                </Pen.Brush>
+                            </Pen>
+                        </GeometryDrawing.Pen>
+                    </GeometryDrawing>
+
+                    <!-- Crisp Checkmark (#34D399 -> #F8FAFC) -->
+                    <GeometryDrawing Geometry="M 34.0,49.5 L 43.6,59.6 L 58.6,39.8">
+                        <GeometryDrawing.Pen>
+                            <Pen Thickness="6.8" LineJoin="Round" StartLineCap="Round" EndLineCap="Round">
+                                <Pen.Brush>
+                                    <LinearGradientBrush StartPoint="0,1" EndPoint="1,0">
+                                        <GradientStop Color="#34D399" Offset="0.12" />
+                                        <GradientStop Color="#6EE7B7" Offset="0.55" />
+                                        <GradientStop Color="#F8FAFC" Offset="0.90" />
+                                    </LinearGradientBrush>
+                                </Pen.Brush>
+                            </Pen>
+                        </GeometryDrawing.Pen>
+                    </GeometryDrawing>
+
+                    <!-- Upper-Right Clean-Spark Halo -->
+                    <GeometryDrawing>
+                        <GeometryDrawing.Brush>
+                            <RadialGradientBrush Center="0.5,0.5" GradientOrigin="0.5,0.5" RadiusX="0.5" RadiusY="0.5">
+                                <GradientStop Color="#7338BDF8" Offset="0.0" />
+                                <GradientStop Color="#0038BDF8" Offset="1.0" />
+                            </RadialGradientBrush>
+                        </GeometryDrawing.Brush>
+                        <GeometryDrawing.Geometry>
+                            <EllipseGeometry Center="78.8,20.8" RadiusX="21" RadiusY="21" />
+                        </GeometryDrawing.Geometry>
+                    </GeometryDrawing>
+
+                    <!-- Upper-Right 4-Point Clean-Spark Star (#E0F2FE / #38BDF8) -->
+                    <GeometryDrawing Geometry="M 78.8,8.6 Q 78.8,20.8 91.0,20.8 Q 78.8,20.8 78.8,33.0 Q 78.8,20.8 66.6,20.8 Q 78.8,20.8 78.8,8.6 Z">
+                        <GeometryDrawing.Brush>
+                            <RadialGradientBrush Center="0.5,0.5" GradientOrigin="0.5,0.5" RadiusX="0.6" RadiusY="0.6">
+                                <GradientStop Color="#E0F2FE" Offset="0.0" />
+                                <GradientStop Color="#BAE6FD" Offset="0.45" />
+                                <GradientStop Color="#38BDF8" Offset="1.0" />
+                            </RadialGradientBrush>
+                        </GeometryDrawing.Brush>
+                    </GeometryDrawing>
+                </DrawingGroup>
+
+                <!-- Steel-to-Cyan Squircle Rim -->
+                <GeometryDrawing>
+                    <GeometryDrawing.Geometry>
+                        <RectangleGeometry Rect="5.1,5.1,89.8,89.8" RadiusX="19.6" RadiusY="19.6" />
+                    </GeometryDrawing.Geometry>
+                    <GeometryDrawing.Pen>
+                        <Pen Thickness="2.2">
+                            <Pen.Brush>
+                                <LinearGradientBrush StartPoint="0,1" EndPoint="1,0">
+                                    <GradientStop Color="#1E3A5F" Offset="0.0" />
+                                    <GradientStop Color="#1E3A5F" Offset="0.58" />
+                                    <GradientStop Color="#2C84BC" Offset="0.86" />
+                                    <GradientStop Color="#38BDF8" Offset="1.0" />
+                                </LinearGradientBrush>
+                            </Pen.Brush>
+                        </Pen>
+                    </GeometryDrawing.Pen>
+                </GeometryDrawing>
+            </DrawingGroup>
+        </DrawingImage.Drawing>
+    </DrawingImage>
+
     <!-- Card Container -->
     <Style x:Key="SurfaceCardStyle" TargetType="{x:Type Border}">
         <Setter Property="Background" Value="{StaticResource SurfaceCardBrush}" />
@@ -96,6 +250,94 @@
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter TargetName="ButtonBorder" Property="Background" Value="{StaticResource MutedPillBrush}" />
                             <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}" />
+                            <Setter Property="Cursor" Value="Arrow" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Prominent 1-Click Smart Clean Hero CTA -->
+    <Style x:Key="HeroSmartCleanButtonStyle"
+           TargetType="{x:Type Button}"
+           BasedOn="{StaticResource PrimaryEmeraldButtonStyle}">
+        <Setter Property="FontSize" Value="16.5" />
+        <Setter Property="FontWeight" Value="Bold" />
+        <Setter Property="Padding" Value="36,15" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type Button}">
+                    <Border x:Name="ButtonBorder"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="#34D399"
+                            BorderThickness="1"
+                            CornerRadius="12"
+                            Padding="{TemplateBinding Padding}"
+                            SnapsToDevicePixels="True">
+                        <ContentPresenter HorizontalAlignment="Center"
+                                          VerticalAlignment="Center"
+                                          RecognizesAccessKey="True" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="ButtonBorder" Property="Background" Value="{StaticResource EmeraldHoverBrush}" />
+                            <Setter TargetName="ButtonBorder" Property="BorderBrush" Value="{StaticResource EmeraldLightBrush}" />
+                            <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="ButtonBorder" Property="Background" Value="{StaticResource EmeraldPressedBrush}" />
+                            <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="ButtonBorder" Property="Background" Value="{StaticResource MutedPillBrush}" />
+                            <Setter TargetName="ButtonBorder" Property="BorderBrush" Value="{StaticResource MutedPillBorderBrush}" />
+                            <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}" />
+                            <Setter Property="Cursor" Value="Arrow" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Subtle Secondary Link-Pill Button (Home Secondary Row) -->
+    <Style x:Key="SubtleLinkButtonStyle" TargetType="{x:Type Button}">
+        <Setter Property="Background" Value="{StaticResource SurfaceDeepBrush}" />
+        <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource BorderSubtleBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="FontFamily" Value="{StaticResource AppFontFamily}" />
+        <Setter Property="FontSize" Value="13" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Padding" Value="15,8" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type Button}">
+                    <Border x:Name="ButtonBorder"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="9"
+                            Padding="{TemplateBinding Padding}"
+                            SnapsToDevicePixels="True">
+                        <ContentPresenter HorizontalAlignment="Center"
+                                          VerticalAlignment="Center"
+                                          RecognizesAccessKey="True" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="ButtonBorder" Property="Background" Value="{StaticResource SurfaceElevatedBrush}" />
+                            <Setter TargetName="ButtonBorder" Property="BorderBrush" Value="{StaticResource BorderHoverBrush}" />
+                            <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="ButtonBorder" Property="Background" Value="{StaticResource SurfaceCardBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="ButtonBorder" Property="Opacity" Value="0.45" />
                             <Setter Property="Cursor" Value="Arrow" />
                         </Trigger>
                     </ControlTemplate.Triggers>
@@ -614,6 +856,110 @@
            BasedOn="{StaticResource ElevateButtonStyle}">
         <Setter Property="FontSize" Value="12" />
         <Setter Property="Padding" Value="12,6" />
+    </Style>
+
+    <Style x:Key="CompactEmeraldButtonStyle" TargetType="{x:Type Button}">
+        <Setter Property="Background" Value="{StaticResource EmeraldTintBrush}" />
+        <Setter Property="Foreground" Value="{StaticResource EmeraldLightBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource EmeraldBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="FontFamily" Value="{StaticResource AppFontFamily}" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Padding" Value="12,6" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type Button}">
+                    <Border x:Name="ButtonBorder"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="8"
+                            Padding="{TemplateBinding Padding}"
+                            SnapsToDevicePixels="True">
+                        <ContentPresenter HorizontalAlignment="Center"
+                                          VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="ButtonBorder" Property="Background" Value="#143D31" />
+                            <Setter TargetName="ButtonBorder" Property="BorderBrush" Value="{StaticResource EmeraldBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="ButtonBorder" Property="Opacity" Value="0.45" />
+                            <Setter Property="Cursor" Value="Arrow" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="HibernationToggleButtonStyle" TargetType="{x:Type Button}">
+        <Setter Property="FontFamily" Value="{StaticResource AppFontFamily}" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Padding" Value="12,6" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+        <Setter Property="Foreground" Value="{StaticResource EmeraldLightBrush}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type Button}">
+                    <Border x:Name="ButtonBorder"
+                            Background="{StaticResource EmeraldTintBrush}"
+                            BorderBrush="{StaticResource EmeraldBorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="8"
+                            Padding="{TemplateBinding Padding}"
+                            SnapsToDevicePixels="True">
+                        <ContentPresenter HorizontalAlignment="Center"
+                                          VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="Tag">
+                            <Trigger.Value>
+                                <sys:Boolean>True</sys:Boolean>
+                            </Trigger.Value>
+                            <Setter TargetName="ButtonBorder" Property="Background" Value="{StaticResource AmberTintBrush}" />
+                            <Setter TargetName="ButtonBorder" Property="BorderBrush" Value="{StaticResource AmberBorderBrush}" />
+                            <Setter Property="Foreground" Value="{StaticResource AmberLightBrush}" />
+                        </Trigger>
+                        <MultiTrigger>
+                            <MultiTrigger.Conditions>
+                                <Condition Property="IsMouseOver" Value="True" />
+                                <Condition Property="Tag">
+                                    <Condition.Value>
+                                        <sys:Boolean>False</sys:Boolean>
+                                    </Condition.Value>
+                                </Condition>
+                            </MultiTrigger.Conditions>
+                            <Setter TargetName="ButtonBorder" Property="Background" Value="#143D31" />
+                            <Setter TargetName="ButtonBorder" Property="BorderBrush" Value="{StaticResource EmeraldBrush}" />
+                        </MultiTrigger>
+                        <MultiTrigger>
+                            <MultiTrigger.Conditions>
+                                <Condition Property="IsMouseOver" Value="True" />
+                                <Condition Property="Tag">
+                                    <Condition.Value>
+                                        <sys:Boolean>True</sys:Boolean>
+                                    </Condition.Value>
+                                </Condition>
+                            </MultiTrigger.Conditions>
+                            <Setter TargetName="ButtonBorder" Property="Background" Value="{StaticResource AmberHoverTintBrush}" />
+                            <Setter TargetName="ButtonBorder" Property="BorderBrush" Value="{StaticResource AmberBrush}" />
+                        </MultiTrigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="ButtonBorder" Property="Opacity" Value="0.45" />
+                            <Setter Property="Cursor" Value="Arrow" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
     </Style>
 
     <!-- Compact CheckBox for Discovered Sub-Items -->

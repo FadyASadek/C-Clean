@@ -40,6 +40,7 @@ public partial class MainWindow : Window
 
     private void OnWindowClosed(object? sender, EventArgs e)
     {
+        _viewModel.CancelActiveOperation();
         _viewModel.RequestShutdown -= OnRequestShutdown;
         Closing -= OnWindowClosing;
         Closed -= OnWindowClosed;

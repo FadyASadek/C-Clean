@@ -10,8 +10,10 @@ public sealed class CategoryCardViewModel : INotifyPropertyChanged
     private readonly PortableCategoryScanItem _scanItem;
     private readonly LocalizationService _localization;
     private readonly Action _onSelectionChanged;
+    private readonly long _effectiveReclaimableBytes;
     private bool _isSelected;
     private bool _syncingSubItems;
+    private bool _clearedAfterAction;
 
     public CategoryCardViewModel(
         PortableCategoryScanItem scanItem,
@@ -26,14 +28,19 @@ public sealed class CategoryCardViewModel : INotifyPropertyChanged
         _localization = localization;
         _onSelectionChanged = onSelectionChanged;
 
-        foreach (PortableDiscoveredSubItem subItem in scanItem.SubItems)
+        foreach (PortableDiscoveredSubItem subItem in scanItem.SubItems
+            .Where(item => item.Confidence == HeuristicConfidence.High))
         {
             SubItems.Add(new DiscoveredSubItemViewModel(subItem, localization, OnSubItemSelectionChanged));
         }
 
+        _effectiveReclaimableBytes = HasSubItems
+            ? SubItems.Sum(subItem => Math.Max(0L, subItem.ReclaimableBytes))
+            : Math.Max(0L, scanItem.ReclaimableBytes);
+
         _isSelected = HasSubItems
-            ? scanItem.IsSelectable && SubItems.Any(subItem => subItem.IsSelected)
-            : scanItem.IsSelectable && scanItem.CheckedByDefault;
+            ? IsSelectable && SubItems.Any(subItem => subItem.IsSelected)
+            : IsSelectable && scanItem.CheckedByDefault;
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -56,17 +63,22 @@ public sealed class CategoryCardViewModel : INotifyPropertyChanged
 
     public PortableCategoryBlockReason BlockReason => _scanItem.BlockReason;
 
-    public long ReclaimableBytes => _scanItem.ReclaimableBytes;
+    public long ReclaimableBytes => _clearedAfterAction ? 0L : _effectiveReclaimableBytes;
 
-    public long SelectedReclaimableBytes => HasSubItems
-        ? SubItems.Where(subItem => subItem.IsSelected).Sum(subItem => Math.Max(0L, subItem.ReclaimableBytes))
-        : IsSelected
-            ? Math.Max(0L, ReclaimableBytes)
-            : 0L;
+    public long SelectedReclaimableBytes => _clearedAfterAction
+        ? 0L
+        : HasSubItems
+            ? SubItems.Where(subItem => subItem.IsSelected).Sum(subItem => Math.Max(0L, subItem.ReclaimableBytes))
+            : IsSelected
+                ? Math.Max(0L, ReclaimableBytes)
+                : 0L;
 
-    public long ItemCount => _scanItem.ItemCount;
+    public long ItemCount => _clearedAfterAction ? 0L : _scanItem.ItemCount;
 
-    public bool IsSelectable => _scanItem.IsSelectable;
+    public bool IsSelectable =>
+        !_clearedAfterAction
+        && _scanItem.IsSelectable
+        && (!HasSubItems || SubItems.Any(subItem => subItem.IsSelectable));
 
     public bool CheckedByDefault => _scanItem.CheckedByDefault;
 
@@ -106,15 +118,19 @@ public sealed class CategoryCardViewModel : INotifyPropertyChanged
     public string Description => _localization[_scanItem.DescriptionKey];
 
     public string SizeText => DriftAnalyzer.FormatBytes(
-        HasSubItems && IsSelected ? SelectedReclaimableBytes : _scanItem.ReclaimableBytes);
+        HasSubItems && IsSelected ? SelectedReclaimableBytes : ReclaimableBytes);
 
     public string StatusBadgeText => ResolveStatusBadgeText();
 
-    public bool HasRecycleBinSubtitle => _scanItem.Kind == PortableCategoryKind.RecycleBin;
+    public bool HasRecycleBinSubtitle =>
+        _scanItem.Kind is PortableCategoryKind.RecycleBin or PortableCategoryKind.RecycleBinAged;
 
-    public string RecycleBinSubtitle => HasRecycleBinSubtitle
-        ? _localization.Format(PortableTextKeys.RecycleBinItemsFormat, _scanItem.ItemCount)
-        : string.Empty;
+    public string RecycleBinSubtitle => _scanItem.Kind switch
+    {
+        PortableCategoryKind.RecycleBin => _localization.Format(PortableTextKeys.RecycleBinItemsFormat, ItemCount),
+        PortableCategoryKind.RecycleBinAged => _localization.Format(PortableTextKeys.RecycleBinAgedItemsFormat, ItemCount),
+        _ => string.Empty
+    };
 
     public bool IsWarningAmber =>
         _scanItem.BlockReason is PortableCategoryBlockReason.BrowserRunning
@@ -138,6 +154,34 @@ public sealed class CategoryCardViewModel : INotifyPropertyChanged
             .Select(subItem => subItem.Id)
             .ToList();
 
+    public void MarkCleared()
+    {
+        if (_clearedAfterAction)
+        {
+            return;
+        }
+
+        _clearedAfterAction = true;
+        if (_isSelected)
+        {
+            _isSelected = false;
+            OnPropertyChanged(nameof(IsSelected));
+        }
+
+        OnPropertyChanged(nameof(IsSelectable));
+        OnPropertyChanged(nameof(ReclaimableBytes));
+        OnPropertyChanged(nameof(SelectedReclaimableBytes));
+        OnPropertyChanged(nameof(ItemCount));
+        OnPropertyChanged(nameof(SizeText));
+        OnPropertyChanged(nameof(RecycleBinSubtitle));
+        OnPropertyChanged(nameof(StatusBadgeText));
+        OnPropertyChanged(nameof(BadgeVisualKind));
+        OnPropertyChanged(nameof(IsWarningMuted));
+        OnPropertyChanged(nameof(HasWarningBadge));
+        OnPropertyChanged(nameof(IsOptionalCategory));
+        _onSelectionChanged();
+    }
+
     public void RefreshLocalization()
     {
         foreach (DiscoveredSubItemViewModel subItem in SubItems)
@@ -154,10 +198,11 @@ public sealed class CategoryCardViewModel : INotifyPropertyChanged
     }
 
     private bool IsAlreadyClean =>
-        !_scanItem.IsSelectable
+        _clearedAfterAction
+        || !IsSelectable
         || (_scanItem.Kind != PortableCategoryKind.DismComponentCleanup
-            && _scanItem.ReclaimableBytes <= 0
-            && _scanItem.ItemCount <= 0);
+            && ReclaimableBytes <= 0
+            && ItemCount <= 0);
 
     private void RunWithoutSubItemSync(Action updateSubItems)
     {
