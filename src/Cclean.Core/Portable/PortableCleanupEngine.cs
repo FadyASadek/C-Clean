@@ -17,11 +17,16 @@ public sealed class PortableCleanupEngine : IPortableCleanupEngine
     private const int V3IntelligenceStageCount = 5;
     private const string WindowsOldFolderName = "Windows.old";
     private const string HibernationFileName = "hiberfil.sys";
+    private const string WindowsOldRegistryKey =
+        @"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches\Previous Installations";
 
-    private static readonly TimeSpan LiveLockInspectionTimeout = TimeSpan.FromMilliseconds(1500);
+    private static readonly TimeSpan LiveLockInspectionTimeout =
+        WindowsRestartManagerBoundary.DefaultRestartManagerTimeout;
+    private static readonly TimeSpan AgedRecycleBinMinAge = TimeSpan.FromDays(30);
     private static readonly TimeSpan RegAddCommandTimeout = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan NativeCleanupCommandTimeout = TimeSpan.FromMinutes(15);
     private static readonly TimeSpan PowerCfgCommandTimeout = TimeSpan.FromSeconds(30);
+    private static readonly RecycleBinAgedScanSnapshot EmptyRecycleBinAgedSnapshot = new(0L, 0L, [], []);
 
     private static readonly HashSet<string> AdditionalProtectedRootOrphanNames = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -51,6 +56,7 @@ public sealed class PortableCleanupEngine : IPortableCleanupEngine
     private readonly TimeProvider _timeProvider;
     private readonly PortableCatalogBuilder _catalogBuilder;
     private readonly ScopedRecycleBinCleaner _recycleBinCleaner;
+    private readonly IRecycleBinAgedInspector _recycleBinAgedInspector;
     private readonly PlanGenerator _planGenerator;
     private readonly PlanExecutor _planExecutor;
     private readonly HeuristicCacheDiscovery _heuristicDiscovery;
@@ -81,6 +87,8 @@ public sealed class PortableCleanupEngine : IPortableCleanupEngine
         _timeProvider = timeProvider ?? TimeProvider.System;
         _catalogBuilder = new PortableCatalogBuilder(boundaries.FileSystem, boundaries.SystemEnvironment);
         _recycleBinCleaner = new ScopedRecycleBinCleaner(boundaries.RecycleBin);
+        _recycleBinAgedInspector = resolvedV3.RecycleBinAgedInspector
+            ?? PortableEngineV3Boundaries.CreatePassiveRecycleBinAgedInspector();
         _planGenerator = new PlanGenerator(
             boundaries.FileSystem,
             boundaries.ProcessInspector,
@@ -159,8 +167,16 @@ public sealed class PortableCleanupEngine : IPortableCleanupEngine
     public bool TryOpenFolder(string folderPath) =>
         !string.IsNullOrWhiteSpace(folderPath) && _v3Boundaries.ActionRunner.TryOpenFolder(folderPath);
 
+    public bool TryOpenRecycleBin() => _v3Boundaries.ActionRunner.TryOpenRecycleBin();
+
     public Task<HibernationDisableResult> DisableHibernationAsync(CancellationToken cancellationToken = default) =>
         Task.Run(() => ExecuteDisableHibernation(cancellationToken), cancellationToken);
+
+    public Task<HibernationDisableResult> EnableHibernationAsync(CancellationToken cancellationToken = default) =>
+        Task.Run(() => ExecuteEnableHibernation(cancellationToken), cancellationToken);
+
+    public Task<PortableCategoryAuditEntry> EmptyRecycleBinFullAsync(CancellationToken cancellationToken = default) =>
+        Task.Run(() => ExecuteEmptyRecycleBinFull(cancellationToken), cancellationToken);
 
     public Task<DevRelocationResult> RelocateDevCachesAsync(
         string destinationDriveRoot,
@@ -171,6 +187,8 @@ public sealed class PortableCleanupEngine : IPortableCleanupEngine
         IProgress<PortableScanProgress>? progress,
         CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         ScanContext context = CaptureScanContext();
         IReadOnlyList<PortableCategoryDefinition> allDefinitions = _catalogBuilder
             .BuildCatalog(context.TargetDrive, context.IsElevated);
@@ -209,10 +227,12 @@ public sealed class PortableCleanupEngine : IPortableCleanupEngine
         ScanExecutionState state,
         IReadOnlySet<string> excludedHeuristicRoots)
     {
+        HashSet<string> tempFilesPlannedPaths = CollectTempFilesPlannedPaths(state.ScannedItems);
+
         RunTrackedCategoryStage(
             PortableTextKeys.CatTempClusterLeaksTitle,
             state,
-            () => ScanTempClusterLeaksCategory(state.Context, state.CancellationToken));
+            () => ScanTempClusterLeaksCategory(state.Context, tempFilesPlannedPaths, state.CancellationToken));
 
         RunTrackedCategoryStage(
             PortableTextKeys.CatSmartDiscoveredTitle,
@@ -250,7 +270,7 @@ public sealed class PortableCleanupEngine : IPortableCleanupEngine
         if (scanItem is not null)
         {
             state.ScannedItems.Add(scanItem);
-            state.Tracker.RecordDiscoveredBytes(scanItem.ReclaimableBytes);
+            state.Tracker.SetDiscoveredBytes(ComputeTotalReclaimableBytes(state.ScannedItems));
         }
     }
 
@@ -269,21 +289,29 @@ public sealed class PortableCleanupEngine : IPortableCleanupEngine
     private ScanContext CaptureScanContext()
     {
         string targetDrive = TargetDrive;
+        string? systemVolumeRoot = PortableCatalogBuilder.TryResolveSystemVolumeRoot(
+            _boundaries.FileSystem,
+            _boundaries.SystemEnvironment,
+            targetDrive);
+        RecycleBinInfo recycleBinInfo = QueryRecycleBinSafely(targetDrive);
+        RecycleBinAgedScanSnapshot recycleBinAged = InspectRecycleBinAgedSafely(targetDrive);
+        long hibernationFileBytes = MeasureHibernationFileBytesForVolume(systemVolumeRoot);
+
         return new ScanContext
         {
             ScannedAtUtc = _timeProvider.GetUtcNow().UtcDateTime,
             MachineName = MachineName,
             TargetDrive = targetDrive,
-            SystemVolumeRoot = PortableCatalogBuilder.TryResolveSystemVolumeRoot(
-                _boundaries.FileSystem,
-                _boundaries.SystemEnvironment,
-                targetDrive),
+            SystemVolumeRoot = systemVolumeRoot,
             IsElevated = _boundaries.SystemEnvironment.IsElevated(),
             IsWindowsUpdateActive = _boundaries.SystemEnvironment.IsWindowsUpdateActive(),
             DriveSpace = _boundaries.SystemEnvironment.GetDriveSpace(targetDrive),
             RunningProcesses = CaptureRunningProcessSet(),
             UserProfilePath = _boundaries.SystemEnvironment.GetEnvironmentVariable("USERPROFILE") ?? string.Empty,
-            LocalAppDataPath = _boundaries.SystemEnvironment.GetEnvironmentVariable("LOCALAPPDATA") ?? string.Empty
+            LocalAppDataPath = _boundaries.SystemEnvironment.GetEnvironmentVariable("LOCALAPPDATA") ?? string.Empty,
+            RecycleBinInfo = recycleBinInfo,
+            RecycleBinAged = recycleBinAged,
+            HibernationFileBytes = hibernationFileBytes
         };
     }
 
@@ -293,7 +321,8 @@ public sealed class PortableCleanupEngine : IPortableCleanupEngine
         CancellationToken cancellationToken) =>
         category.Kind switch
         {
-            PortableCategoryKind.RecycleBin => ScanRecycleBinCategory(category, context.TargetDrive),
+            PortableCategoryKind.RecycleBinAged => ScanRecycleBinAgedCategory(category, context.RecycleBinAged),
+            PortableCategoryKind.RecycleBin => ScanRecycleBinCategory(category, context.RecycleBinInfo),
             PortableCategoryKind.WindowsOldCleanup => ScanWindowsOldCategory(category, context, cancellationToken),
             PortableCategoryKind.DismComponentCleanup => ScanDismComponentCategory(category, context),
             PortableCategoryKind.EmptyRootOrphans => ScanEmptyRootOrphansCategory(category, context, cancellationToken),
@@ -342,7 +371,8 @@ public sealed class PortableCleanupEngine : IPortableCleanupEngine
             Plan = null,
             TrustedConfig = null,
             TargetPaths = [windowsOldPath],
-            WarningNoteKey = PortableTextKeys.CatWindowsOldWarning
+            WarningNoteKey = PortableTextKeys.CatWindowsOldWarning,
+            IsSmartCleanSafe = IsSmartCleanSafeCategory(category.Id, PortableCategoryKind.WindowsOldCleanup)
         };
     }
 
@@ -376,7 +406,8 @@ public sealed class PortableCleanupEngine : IPortableCleanupEngine
             ItemCount = 1,
             LockedSkippedDuringScan = 0,
             Plan = null,
-            TrustedConfig = null
+            TrustedConfig = null,
+            IsSmartCleanSafe = IsSmartCleanSafeCategory(category.Id, PortableCategoryKind.DismComponentCleanup)
         };
     }
 
@@ -413,37 +444,32 @@ public sealed class PortableCleanupEngine : IPortableCleanupEngine
             LockedSkippedDuringScan = 0,
             Plan = null,
             TrustedConfig = null,
-            TargetPaths = emptyOrphans
+            TargetPaths = emptyOrphans,
+            IsSmartCleanSafe = IsSmartCleanSafeCategory(category.Id, PortableCategoryKind.EmptyRootOrphans)
         };
     }
 
     private PortableCategoryScanItem? ScanTempClusterLeaksCategory(
         ScanContext context,
+        IReadOnlySet<string> tempFilesPlannedPaths,
         CancellationToken cancellationToken)
     {
         TempClusterDetectionResult detection = _tempClusterDetector.Detect(context.TargetDrive, cancellationToken);
-        if (detection.SafeClusterItems.Count == 0)
+        IReadOnlyList<AgeDeleteItem> filteredItems = tempFilesPlannedPaths.Count == 0
+            ? detection.SafeClusterItems
+            : detection.SafeClusterItems
+                .Where(item => !tempFilesPlannedPaths.Contains(NormalizePathForComparison(item.Path)))
+                .ToList();
+        if (filteredItems.Count == 0)
         {
             return null;
         }
 
-        List<ResolvedAgeDeleteRule> allowRules = BuildTempClusterAllowRules(detection.AllowedDeleteRoots);
-        ResolvedConfig trustedConfig = BuildCategoryConfig(context, allowRules);
-        CleanupPlan plan = new()
-        {
-            SchemaVersion = PlanGenerator.SupportedPlanSchemaVersion,
-            GeneratedAtUtc = context.ScannedAtUtc,
-            MachineName = context.MachineName,
-            ProfileName = "Portable",
-            DevCacheRoot = string.Empty,
-            TargetDrive = context.TargetDrive,
-            Tier = PlanTier.Safe,
-            AgeDeleteItems = detection.SafeClusterItems,
-            ToolCommandItems = [],
-            ReportOnlyItems = [],
-            WslManualSteps = [],
-            SkippedCandidates = []
-        };
+        long reclaimableBytes = filteredItems.Sum(item => item.SizeBytes);
+        ResolvedConfig trustedConfig = BuildCategoryConfig(
+            context,
+            BuildTempClusterAllowRules(detection.AllowedDeleteRoots));
+        CleanupPlan plan = CreateTempClusterPlan(context, filteredItems);
 
         return new PortableCategoryScanItem
         {
@@ -457,23 +483,45 @@ public sealed class PortableCleanupEngine : IPortableCleanupEngine
             BlockReason = PortableCategoryBlockReason.None,
             ActiveBlockingProcesses = [],
             RequiredClosedProcesses = [],
-            ReclaimableBytes = detection.TotalReclaimableBytes,
-            ItemCount = detection.SafeClusterItems.Count,
+            ReclaimableBytes = reclaimableBytes,
+            ItemCount = filteredItems.Count,
             LockedSkippedDuringScan = 0,
             Plan = plan,
-            TrustedConfig = trustedConfig
+            TrustedConfig = trustedConfig,
+            IsSmartCleanSafe = IsSmartCleanSafeCategory(
+                PortableCategoryIds.TempClusterLeaks,
+                PortableCategoryKind.FileRules)
         };
     }
+
+    private static CleanupPlan CreateTempClusterPlan(
+        ScanContext context,
+        IReadOnlyList<AgeDeleteItem> items) =>
+        new()
+        {
+            SchemaVersion = PlanGenerator.SupportedPlanSchemaVersion,
+            GeneratedAtUtc = context.ScannedAtUtc,
+            MachineName = context.MachineName,
+            ProfileName = "Portable",
+            DevCacheRoot = string.Empty,
+            TargetDrive = context.TargetDrive,
+            Tier = PlanTier.Safe,
+            AgeDeleteItems = items,
+            ToolCommandItems = [],
+            ReportOnlyItems = [],
+            WslManualSteps = [],
+            SkippedCandidates = []
+        };
 
     private PortableCategoryScanItem? ScanSmartDiscoveredAppCachesCategory(
         ScanContext context,
         IReadOnlySet<string> excludedHeuristicRoots,
         CancellationToken cancellationToken)
     {
-        IReadOnlyList<PortableDiscoveredSubItem> subItems = _heuristicDiscovery.Discover(
-            context.TargetDrive,
-            excludedHeuristicRoots,
-            cancellationToken);
+        List<PortableDiscoveredSubItem> subItems = _heuristicDiscovery
+            .Discover(context.TargetDrive, excludedHeuristicRoots, cancellationToken)
+            .Where(subItem => subItem.Confidence == HeuristicConfidence.High)
+            .ToList();
         if (subItems.Count == 0)
         {
             return null;
@@ -499,17 +547,19 @@ public sealed class PortableCleanupEngine : IPortableCleanupEngine
             LockedSkippedDuringScan = 0,
             Plan = null,
             TrustedConfig = null,
-            SubItems = subItems
+            SubItems = subItems,
+            IsSmartCleanSafe = IsSmartCleanSafeCategory(
+                PortableCategoryIds.SmartDiscoveredAppCaches,
+                PortableCategoryKind.HeuristicAppCaches)
         };
     }
 
-    private PortableCategoryScanItem ScanRecycleBinCategory(
+    private static PortableCategoryScanItem ScanRecycleBinAgedCategory(
         PortableCategoryDefinition category,
-        string targetDrive)
+        RecycleBinAgedScanSnapshot agedSnapshot)
     {
-        RecycleBinInfo binInfo = QueryRecycleBinSafely(targetDrive);
-        long reclaimableBytes = Math.Max(0L, binInfo.SizeBytes);
-        long itemCount = Math.Max(0L, binInfo.ItemCount);
+        long reclaimableBytes = Math.Max(0L, agedSnapshot.AgedSizeBytes);
+        long itemCount = Math.Max(0L, agedSnapshot.AgedItemCount);
 
         return new PortableCategoryScanItem
         {
@@ -517,7 +567,7 @@ public sealed class PortableCleanupEngine : IPortableCleanupEngine
             Kind = category.Kind,
             TitleKey = category.TitleKey,
             DescriptionKey = category.DescriptionKey,
-            CheckedByDefault = category.CheckedByDefault,
+            CheckedByDefault = false,
             IsVisible = true,
             IsSelectable = reclaimableBytes > 0 || itemCount > 0,
             BlockReason = PortableCategoryBlockReason.None,
@@ -527,8 +577,54 @@ public sealed class PortableCleanupEngine : IPortableCleanupEngine
             ItemCount = itemCount,
             LockedSkippedDuringScan = 0,
             Plan = null,
-            TrustedConfig = null
+            TrustedConfig = null,
+            IsSmartCleanSafe = IsSmartCleanSafeCategory(category.Id, category.Kind)
         };
+    }
+
+    private static PortableCategoryScanItem ScanRecycleBinCategory(
+        PortableCategoryDefinition category,
+        RecycleBinInfo binInfo)
+    {
+        long reclaimableBytes = Math.Max(0L, binInfo.SizeBytes);
+        long itemCount = Math.Max(0L, binInfo.ItemCount);
+
+        return new PortableCategoryScanItem
+        {
+            Id = category.Id,
+            Kind = category.Kind,
+            TitleKey = category.TitleKey,
+            DescriptionKey = category.DescriptionKey,
+            CheckedByDefault = false,
+            IsVisible = false,
+            IsSelectable = reclaimableBytes > 0 || itemCount > 0,
+            BlockReason = PortableCategoryBlockReason.None,
+            ActiveBlockingProcesses = [],
+            RequiredClosedProcesses = [],
+            ReclaimableBytes = reclaimableBytes,
+            ItemCount = itemCount,
+            LockedSkippedDuringScan = 0,
+            Plan = null,
+            TrustedConfig = null,
+            IsSmartCleanSafe = IsSmartCleanSafeCategory(category.Id, category.Kind)
+        };
+    }
+
+    private RecycleBinAgedScanSnapshot InspectRecycleBinAgedSafely(string targetDrive)
+    {
+        if (!string.Equals(targetDrive, ScopedRecycleBinCleaner.RequiredSystemDriveRoot, StringComparison.OrdinalIgnoreCase))
+        {
+            return EmptyRecycleBinAgedSnapshot;
+        }
+
+        try
+        {
+            return _recycleBinAgedInspector.InspectSystemDrive(targetDrive, AgedRecycleBinMinAge);
+        }
+        catch (Exception ex) when (ex is Win32Exception or IOException or UnauthorizedAccessException)
+        {
+            return EmptyRecycleBinAgedSnapshot;
+        }
     }
 
     private RecycleBinInfo QueryRecycleBinSafely(string targetDrive)
@@ -619,7 +715,8 @@ public sealed class PortableCleanupEngine : IPortableCleanupEngine
             ItemCount = itemCount,
             LockedSkippedDuringScan = lockedSkippedCount,
             Plan = plan,
-            TrustedConfig = categoryConfig
+            TrustedConfig = categoryConfig,
+            IsSmartCleanSafe = IsSmartCleanSafeCategory(category.Id, category.Kind)
         };
     }
 
@@ -706,12 +803,109 @@ public sealed class PortableCleanupEngine : IPortableCleanupEngine
         category.Kind switch
         {
             PortableCategoryKind.RecycleBin => CleanRecycleBinCategory(category.Id, targetDrive),
+            PortableCategoryKind.RecycleBinAged => CleanRecycleBinAgedCategory(category.Id, targetDrive, cancellationToken),
             PortableCategoryKind.HeuristicAppCaches => CleanHeuristicAppCachesCategory(category, context, cancellationToken),
             PortableCategoryKind.WindowsOldCleanup => CleanWindowsOldCategory(category, targetDrive, context, cancellationToken),
             PortableCategoryKind.DismComponentCleanup => CleanDismComponentCategory(category, targetDrive, context, cancellationToken),
             PortableCategoryKind.EmptyRootOrphans => CleanEmptyRootOrphansCategory(category, targetDrive, context, cancellationToken),
             _ => CleanFileRulesCategory(category, context, cancellationToken)
         };
+
+    private PortableCategoryAuditEntry CleanRecycleBinAgedCategory(
+        string categoryId,
+        string targetDrive,
+        CancellationToken cancellationToken)
+    {
+        if (!string.Equals(targetDrive, ScopedRecycleBinCleaner.RequiredSystemDriveRoot, StringComparison.OrdinalIgnoreCase))
+        {
+            return CreateRecycleBinAgedFailure(
+                categoryId,
+                guardrailRejectedCount: 1,
+                $"Aged Recycle Bin cleanup is restricted strictly to {ScopedRecycleBinCleaner.RequiredSystemDriveRoot}.");
+        }
+
+        try
+        {
+            RecycleBinAgedCleanOutcome outcome = _recycleBinAgedInspector.CleanAgedSystemDrive(
+                targetDrive,
+                AgedRecycleBinMinAge,
+                cancellationToken);
+            return BuildRecycleBinAgedOutcome(categoryId, outcome);
+        }
+        catch (Exception ex) when (ex is Win32Exception or ArgumentException)
+        {
+            return CreateRecycleBinAgedFailure(
+                categoryId,
+                guardrailRejectedCount: ex is ArgumentException ? 1 : 0,
+                $"Aged Recycle Bin cleanup failed: {ex.Message}");
+        }
+    }
+
+    private static PortableCategoryAuditEntry CreateRecycleBinAgedFailure(
+        string categoryId,
+        int guardrailRejectedCount,
+        string details) =>
+        new()
+        {
+            CategoryId = categoryId,
+            Status = PortableCategoryCleanStatus.Failed,
+            BytesFreed = 0,
+            DeletedCount = 0,
+            LockedSkippedCount = 0,
+            GuardrailRejectedCount = guardrailRejectedCount,
+            Details = details
+        };
+
+    private static PortableCategoryAuditEntry BuildRecycleBinAgedOutcome(
+        string categoryId,
+        RecycleBinAgedCleanOutcome outcome)
+    {
+        long bytesFreed = Math.Max(0L, outcome.BytesFreed);
+        int deletedCount = Math.Max(0, outcome.DeletedCount);
+        int lockedSkippedCount = Math.Max(0, outcome.LockedSkippedCount);
+        int guardrailRejectedCount = Math.Max(0, outcome.GuardrailRejectedCount);
+        PortableCategoryCleanStatus status = DetermineCategoryCleanStatus(
+            deletedCount,
+            bytesFreed,
+            lockedSkippedCount,
+            guardrailRejectedCount);
+        string details = status == PortableCategoryCleanStatus.SkippedNothingToClean
+            ? $"No items older than {(int)AgedRecycleBinMinAge.TotalDays} days in {ScopedRecycleBinCleaner.RequiredSystemDriveRoot} Recycle Bin."
+            : $"Cleaned {deletedCount} aged Recycle Bin item(s), skipped {lockedSkippedCount} locked, rejected {guardrailRejectedCount} by guardrails.";
+
+        return new PortableCategoryAuditEntry
+        {
+            CategoryId = categoryId,
+            Status = status,
+            BytesFreed = bytesFreed,
+            DeletedCount = deletedCount,
+            LockedSkippedCount = lockedSkippedCount,
+            GuardrailRejectedCount = guardrailRejectedCount,
+            Details = details
+        };
+    }
+
+    private PortableCategoryAuditEntry ExecuteEmptyRecycleBinFull(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        string targetDrive = TargetDrive;
+        DriveSpaceSnapshot driveSpaceBefore = GetCurrentDriveSpace();
+        PortableCategoryAuditEntry outcome = CleanRecycleBinCategory(PortableCategoryIds.RecycleBin, targetDrive);
+        DriveSpaceSnapshot driveSpaceAfter = GetCurrentDriveSpace();
+
+        PortableCleanAuditReport auditReport = BuildAuditReport(
+            new AuditReportContext(
+                MachineName,
+                targetDrive,
+                IsElevated,
+                driveSpaceBefore.FreeBytes,
+                driveSpaceAfter.FreeBytes),
+            [outcome]);
+        _ = _storageManager.TrySaveAuditReport(auditReport);
+
+        return outcome;
+    }
 
     private PortableCategoryAuditEntry CleanRecycleBinCategory(string categoryId, string targetDrive)
     {
@@ -897,7 +1091,9 @@ public sealed class PortableCleanupEngine : IPortableCleanupEngine
                 .Where(subItem => context.SelectedSubItemIds.Contains(subItem.Id))
                 .ToList()
             : category.SubItems
-                .Where(subItem => subItem.IsSelectable && subItem.CheckedByDefault)
+                .Where(subItem => subItem.Confidence == HeuristicConfidence.High
+                    && subItem.IsSelectable
+                    && subItem.CheckedByDefault)
                 .ToList();
 
     private void CleanSingleHeuristicSubItem(
@@ -906,6 +1102,12 @@ public sealed class PortableCleanupEngine : IPortableCleanupEngine
         HeuristicCleanAccumulator totals,
         CancellationToken cancellationToken)
     {
+        if (subItem.Confidence != HeuristicConfidence.High)
+        {
+            totals.GuardrailRejectedCount++;
+            return;
+        }
+
         if (subItem.Plan is null || subItem.TrustedConfig is null || subItem.Plan.AgeDeleteItems.Count == 0)
         {
             return;
@@ -1029,7 +1231,7 @@ public sealed class PortableCleanupEngine : IPortableCleanupEngine
             category.Id,
             new NativeCommandStepSpec(
                 "reg.exe",
-                "add \"HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\VolumeCaches\\Previous Installations\" /v StateFlags0099 /t REG_DWORD /d 2 /f",
+                $"add \"{WindowsOldRegistryKey}\" /v StateFlags0099 /t REG_DWORD /d 2 /f",
                 RegAddCommandTimeout,
                 "Failed to configure native Windows.old cleanup"),
             cancellationToken);
@@ -1038,21 +1240,44 @@ public sealed class PortableCleanupEngine : IPortableCleanupEngine
             return regFailure;
         }
 
-        PortableCategoryAuditEntry? cleanMgrFailure = RunNativeCommandOrFailureEntry(
-            category.Id,
-            new NativeCommandStepSpec(
-                "cleanmgr.exe",
-                "/sagerun:99",
-                NativeCleanupCommandTimeout,
-                "Native Windows Disk Cleanup failed for Windows.old"),
-            cancellationToken);
-        if (cleanMgrFailure is not null)
+        try
         {
-            return cleanMgrFailure;
+            PortableCategoryAuditEntry? cleanMgrFailure = RunNativeCommandOrFailureEntry(
+                category.Id,
+                new NativeCommandStepSpec(
+                    "cleanmgr.exe",
+                    "/sagerun:99",
+                    NativeCleanupCommandTimeout,
+                    "Native Windows Disk Cleanup failed for Windows.old"),
+                cancellationToken);
+            if (cleanMgrFailure is not null)
+            {
+                return cleanMgrFailure;
+            }
+        }
+        finally
+        {
+            CleanupWindowsOldRegistryStateFlag();
         }
 
         long bytesFreed = ComputeWindowsOldBytesFreed(targetDrive, freeBefore, verifiedWindowsOldPath, category.ReclaimableBytes);
         return CreateNativeCommandSuccessEntry(category.Id, bytesFreed, "Executed native Windows Disk Cleanup for Windows.old.");
+    }
+
+    private void CleanupWindowsOldRegistryStateFlag()
+    {
+        try
+        {
+            // Best-effort registry rollback inside finally must not throw and mask cleanup results or cancellation.
+            _ = _v3Boundaries.ActionRunner.RunCommand(
+                "reg.exe",
+                $"delete \"{WindowsOldRegistryKey}\" /v StateFlags0099 /f",
+                RegAddCommandTimeout,
+                CancellationToken.None);
+        }
+        catch (Exception)
+        {
+        }
     }
 
     private PortableCategoryAuditEntry? RunNativeCommandOrFailureEntry(
@@ -1064,7 +1289,8 @@ public sealed class PortableCleanupEngine : IPortableCleanupEngine
         ToolCommandExecutionOutcome outcome = _v3Boundaries.ActionRunner.RunCommand(
             stepSpec.Executable,
             stepSpec.Arguments,
-            stepSpec.Timeout);
+            stepSpec.Timeout,
+            cancellationToken);
         return outcome.FailedToStart || outcome.ExitCode != 0
             ? CreateSkippedAuditEntry(
                 categoryId,
@@ -1289,43 +1515,67 @@ public sealed class PortableCleanupEngine : IPortableCleanupEngine
         cancellationToken.ThrowIfCancellationRequested();
         if (!_boundaries.SystemEnvironment.IsElevated())
         {
-            return new HibernationDisableResult
-            {
-                Succeeded = false,
-                EstimatedBytesFreed = 0,
-                UpdatedDriveSpace = GetCurrentDriveSpace(),
-                Details = "Administrator mode is required to disable hibernation."
-            };
+            return CreateHibernationFailure("Administrator mode is required to disable hibernation.");
         }
 
-        string targetDrive = TargetDrive;
-        long measuredBytes = MeasureHibernationFileBytes(targetDrive);
-
+        long measuredBytes = MeasureHibernationFileBytes(TargetDrive);
         cancellationToken.ThrowIfCancellationRequested();
         ToolCommandExecutionOutcome outcome = _v3Boundaries.ActionRunner.RunCommand(
             "powercfg.exe",
             "-h off",
-            PowerCfgCommandTimeout);
-        DriveSpaceSnapshot updatedSpace = GetCurrentDriveSpace();
-        bool succeeded = !outcome.FailedToStart && outcome.ExitCode == 0;
+            PowerCfgCommandTimeout,
+            cancellationToken);
 
-        return new HibernationDisableResult
-        {
-            Succeeded = succeeded,
-            EstimatedBytesFreed = succeeded ? measuredBytes : 0L,
-            UpdatedDriveSpace = updatedSpace,
-            Details = succeeded
-                ? "Windows hibernation was disabled via powercfg.exe -h off."
-                : $"Failed to disable Windows hibernation: {FormatCommandFailure(outcome)}"
-        };
+        return !outcome.FailedToStart && outcome.ExitCode == 0
+            ? CreateHibernationSuccess(measuredBytes, "Windows hibernation was disabled via powercfg.exe -h off.")
+            : CreateHibernationFailure($"Failed to disable Windows hibernation: {FormatCommandFailure(outcome)}");
     }
 
-    private long MeasureHibernationFileBytes(string targetDrive)
+    private HibernationDisableResult ExecuteEnableHibernation(CancellationToken cancellationToken)
     {
-        string? systemVolumeRoot = PortableCatalogBuilder.TryResolveSystemVolumeRoot(
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!_boundaries.SystemEnvironment.IsElevated())
+        {
+            return CreateHibernationFailure("Administrator mode is required to enable hibernation.");
+        }
+
+        ToolCommandExecutionOutcome outcome = _v3Boundaries.ActionRunner.RunCommand(
+            "powercfg.exe",
+            "-h on",
+            PowerCfgCommandTimeout,
+            cancellationToken);
+
+        return !outcome.FailedToStart && outcome.ExitCode == 0
+            ? CreateHibernationSuccess(0L, "Windows hibernation was re-enabled via powercfg.exe -h on.")
+            : CreateHibernationFailure($"Failed to enable Windows hibernation: {FormatCommandFailure(outcome)}");
+    }
+
+    private HibernationDisableResult CreateHibernationSuccess(long estimatedBytesFreed, string details) =>
+        new()
+        {
+            Succeeded = true,
+            EstimatedBytesFreed = estimatedBytesFreed,
+            UpdatedDriveSpace = GetCurrentDriveSpace(),
+            Details = details
+        };
+
+    private HibernationDisableResult CreateHibernationFailure(string details) =>
+        new()
+        {
+            Succeeded = false,
+            EstimatedBytesFreed = 0L,
+            UpdatedDriveSpace = GetCurrentDriveSpace(),
+            Details = details
+        };
+
+    private long MeasureHibernationFileBytes(string targetDrive) =>
+        MeasureHibernationFileBytesForVolume(PortableCatalogBuilder.TryResolveSystemVolumeRoot(
             _boundaries.FileSystem,
             _boundaries.SystemEnvironment,
-            targetDrive);
+            targetDrive));
+
+    private long MeasureHibernationFileBytesForVolume(string? systemVolumeRoot)
+    {
         if (systemVolumeRoot is null)
         {
             return 0L;
@@ -1385,22 +1635,14 @@ public sealed class PortableCleanupEngine : IPortableCleanupEngine
         DriveSpaceSnapshot updatedDriveSpace,
         IReadOnlyList<PortableCategoryAuditEntry> outcomes)
     {
-        PortableCleanAuditReport auditReport = new()
-        {
-            SchemaVersion = SupportedAuditSchemaVersion,
-            CleanedAtUtc = _timeProvider.GetUtcNow().UtcDateTime,
-            MachineName = scanResult.MachineName,
-            TargetDrive = scanResult.TargetDrive,
-            WasElevated = context.IsElevated,
-            TotalBytesFreed = outcomes.Sum(entry => entry.BytesFreed),
-            FreeSpaceBeforeBytes = context.DriveSpaceBefore.FreeBytes,
-            FreeSpaceAfterBytes = updatedDriveSpace.FreeBytes,
-            TotalDeletedCount = outcomes.Sum(entry => entry.DeletedCount),
-            TotalLockedSkippedCount = outcomes.Sum(entry => entry.LockedSkippedCount),
-            TotalGuardrailRejectedCount = outcomes.Sum(entry => entry.GuardrailRejectedCount),
-            CategoryOutcomes = outcomes
-        };
-
+        PortableCleanAuditReport auditReport = BuildAuditReport(
+            new AuditReportContext(
+                scanResult.MachineName,
+                scanResult.TargetDrive,
+                context.IsElevated,
+                context.DriveSpaceBefore.FreeBytes,
+                updatedDriveSpace.FreeBytes),
+            outcomes);
         string? auditLogPath = _storageManager.TrySaveAuditReport(auditReport);
 
         return new PortableCleanResult
@@ -1412,6 +1654,25 @@ public sealed class PortableCleanupEngine : IPortableCleanupEngine
             IsReadOnlyFallback = _storageManager.IsReadOnlyFallback
         };
     }
+
+    private PortableCleanAuditReport BuildAuditReport(
+        AuditReportContext auditContext,
+        IReadOnlyList<PortableCategoryAuditEntry> outcomes) =>
+        new()
+        {
+            SchemaVersion = SupportedAuditSchemaVersion,
+            CleanedAtUtc = _timeProvider.GetUtcNow().UtcDateTime,
+            MachineName = auditContext.MachineName,
+            TargetDrive = auditContext.TargetDrive,
+            WasElevated = auditContext.WasElevated,
+            TotalBytesFreed = outcomes.Sum(entry => entry.BytesFreed),
+            FreeSpaceBeforeBytes = auditContext.FreeSpaceBeforeBytes,
+            FreeSpaceAfterBytes = auditContext.FreeSpaceAfterBytes,
+            TotalDeletedCount = outcomes.Sum(entry => entry.DeletedCount),
+            TotalLockedSkippedCount = outcomes.Sum(entry => entry.LockedSkippedCount),
+            TotalGuardrailRejectedCount = outcomes.Sum(entry => entry.GuardrailRejectedCount),
+            CategoryOutcomes = outcomes
+        };
 
     private HashSet<string> CaptureRunningProcessSet()
     {
@@ -1463,12 +1724,47 @@ public sealed class PortableCleanupEngine : IPortableCleanupEngine
             IsWindowsUpdateActive = context.IsWindowsUpdateActive,
             DriveSpace = context.DriveSpace,
             Categories = scannedItems,
-            TotalReclaimableBytes = scannedItems.Sum(category => category.ReclaimableBytes),
+            TotalReclaimableBytes = ComputeTotalReclaimableBytes(scannedItems),
             SafeDefaultReclaimableBytes = ComputeSafeDefaultReclaimableBytes(scannedItems),
             SpaceInsights = intelligence.SpaceInsights,
             HealthDiagnostics = intelligence.HealthDiagnostics,
-            DevRelocation = intelligence.DevRelocation
+            DevRelocation = intelligence.DevRelocation,
+            RecycleBinDetails = BuildRecycleBinDetails(context.RecycleBinInfo, context.RecycleBinAged),
+            IsHibernationEnabled = context.HibernationFileBytes > 0,
+            HibernationFileBytes = context.HibernationFileBytes
         };
+
+    private static RecycleBinDetailsSnapshot BuildRecycleBinDetails(
+        RecycleBinInfo binInfo,
+        RecycleBinAgedScanSnapshot agedSnapshot) =>
+        new()
+        {
+            TotalSizeBytes = Math.Max(0L, binInfo.SizeBytes),
+            TotalItemCount = Math.Max(0L, binInfo.ItemCount),
+            AgedSizeBytes = Math.Max(0L, agedSnapshot.AgedSizeBytes),
+            AgedItemCount = Math.Max(0L, agedSnapshot.AgedItemCount),
+            RecentOriginalFileNames = agedSnapshot.RecentOriginalFileNames
+        };
+
+    private static long ComputeTotalReclaimableBytes(IReadOnlyList<PortableCategoryScanItem> scannedItems)
+    {
+        long nonRecycleBinTotal = 0;
+        long maxRecycleBinBytes = 0;
+
+        foreach (PortableCategoryScanItem category in scannedItems)
+        {
+            if (category.Kind is PortableCategoryKind.RecycleBin or PortableCategoryKind.RecycleBinAged)
+            {
+                maxRecycleBinBytes = Math.Max(maxRecycleBinBytes, category.ReclaimableBytes);
+            }
+            else
+            {
+                nonRecycleBinTotal += category.ReclaimableBytes;
+            }
+        }
+
+        return nonRecycleBinTotal + maxRecycleBinBytes;
+    }
 
     private static long ComputeSafeDefaultReclaimableBytes(IReadOnlyList<PortableCategoryScanItem> scannedItems)
     {
@@ -1478,7 +1774,9 @@ public sealed class PortableCleanupEngine : IPortableCleanupEngine
             if (category.Kind == PortableCategoryKind.HeuristicAppCaches)
             {
                 total += category.SubItems
-                    .Where(subItem => subItem.IsSelectable && subItem.CheckedByDefault)
+                    .Where(subItem => subItem.Confidence == HeuristicConfidence.High
+                        && subItem.IsSelectable
+                        && subItem.CheckedByDefault)
                     .Sum(subItem => subItem.ReclaimableBytes);
             }
             else if (category.IsSelectable && category.CheckedByDefault)
@@ -1489,6 +1787,41 @@ public sealed class PortableCleanupEngine : IPortableCleanupEngine
 
         return total;
     }
+
+    private static bool IsSmartCleanSafeCategory(string categoryId, PortableCategoryKind kind) =>
+        kind switch
+        {
+            PortableCategoryKind.HeuristicAppCaches => true,
+            PortableCategoryKind.FileRules => !string.Equals(
+                categoryId,
+                PortableCategoryIds.DevCaches,
+                StringComparison.OrdinalIgnoreCase),
+            _ => false
+        };
+
+    private HashSet<string> CollectTempFilesPlannedPaths(IReadOnlyList<PortableCategoryScanItem> scannedItems)
+    {
+        HashSet<string> plannedPaths = new(StringComparer.OrdinalIgnoreCase);
+        PortableCategoryScanItem? tempFilesCategory = scannedItems.FirstOrDefault(category =>
+            string.Equals(category.Id, PortableCategoryIds.TempFiles, StringComparison.OrdinalIgnoreCase));
+        if (tempFilesCategory?.Plan is null)
+        {
+            return plannedPaths;
+        }
+
+        foreach (AgeDeleteItem deleteItem in tempFilesCategory.Plan.AgeDeleteItems)
+        {
+            if (!string.IsNullOrWhiteSpace(deleteItem.Path))
+            {
+                plannedPaths.Add(NormalizePathForComparison(deleteItem.Path));
+            }
+        }
+
+        return plannedPaths;
+    }
+
+    private string NormalizePathForComparison(string path) =>
+        PathNormalization.TrimTrailingSeparatorUnlessDriveRoot(_boundaries.FileSystem.NormalizeLongPath(path));
 
     private static ResolvedConfig BuildCategoryConfig(
         ScanContext context,
@@ -1529,7 +1862,8 @@ public sealed class PortableCleanupEngine : IPortableCleanupEngine
             ItemCount = 0,
             LockedSkippedDuringScan = 0,
             Plan = null,
-            TrustedConfig = null
+            TrustedConfig = null,
+            IsSmartCleanSafe = IsSmartCleanSafeCategory(category.Id, category.Kind)
         };
 
     private static List<PortableCategoryRuleGroup> FilterActiveRuleGroups(
@@ -2068,6 +2402,13 @@ public sealed class PortableCleanupEngine : IPortableCleanupEngine
         IReadOnlySet<string> SelectedCategoryIds,
         IReadOnlySet<string>? SelectedSubItemIds);
 
+    private sealed record AuditReportContext(
+        string MachineName,
+        string TargetDrive,
+        bool WasElevated,
+        long FreeSpaceBeforeBytes,
+        long FreeSpaceAfterBytes);
+
     private sealed record ScanExecutionState(
         ScanContext Context,
         List<PortableCategoryScanItem> ScannedItems,
@@ -2211,8 +2552,8 @@ public sealed class PortableCleanupEngine : IPortableCleanupEngine
         public void ReportStepStart(string titleKey) =>
             progress?.Report(new PortableScanProgress(_completedSteps, totalSteps, titleKey, _discoveredBytesSoFar));
 
-        public void RecordDiscoveredBytes(long bytes) =>
-            _discoveredBytesSoFar += Math.Max(0L, bytes);
+        public void SetDiscoveredBytes(long bytes) =>
+            _discoveredBytesSoFar = Math.Max(0L, bytes);
 
         public void CompleteStep() => _completedSteps++;
 
@@ -2256,6 +2597,9 @@ public sealed class PortableCleanupEngine : IPortableCleanupEngine
         public required HashSet<string> RunningProcesses { get; init; }
         public required string UserProfilePath { get; init; }
         public required string LocalAppDataPath { get; init; }
+        public required RecycleBinInfo RecycleBinInfo { get; init; }
+        public required RecycleBinAgedScanSnapshot RecycleBinAged { get; init; }
+        public required long HibernationFileBytes { get; init; }
     }
 
     private sealed class CleanContext

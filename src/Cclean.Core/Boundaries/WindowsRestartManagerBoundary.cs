@@ -7,6 +7,8 @@ namespace Cclean.Boundaries;
 
 public sealed class WindowsRestartManagerBoundary : IFileLockInspector
 {
+    public static readonly TimeSpan DefaultRestartManagerTimeout = TimeSpan.FromMilliseconds(4000);
+
     private const int MaxInspectedFiles = 32;
     private const int ErrorSuccess = 0;
     private const int ErrorMoreData = 234;
@@ -17,7 +19,7 @@ public sealed class WindowsRestartManagerBoundary : IFileLockInspector
     private const int MaxServiceNameLength = 64;
     private const int MaxGetListRetries = 3;
 
-    private static readonly TimeSpan DefaultTimeout = TimeSpan.FromMilliseconds(1500);
+    private static readonly TimeSpan DefaultTimeout = DefaultRestartManagerTimeout;
     private static readonly FileLockInspectionResult UnlockedResult = new(false, []);
     private static readonly FileLockInspectionResult FailClosedResult = new(true, []);
 

@@ -17,8 +17,12 @@ public sealed class HeuristicAndTempLeakTests
     private static readonly DateTime VeryFreshDescendantTimestampUtc = FixedNowUtc.AddMinutes(-30).UtcDateTime;
     private static readonly DateTime VsInstallerOverlapTimestampUtc = FixedNowUtc.AddHours(-8).UtcDateTime;
     private static readonly DateTime StaleEmptyOverlapTimestampUtc = FixedNowUtc.AddHours(-30).UtcDateTime;
+    private static readonly DateTime FreshEmptyTimestampUtc = FixedNowUtc.AddHours(-1).UtcDateTime;
+    private static readonly DateTime AgedEmpty48HoursTimestampUtc = FixedNowUtc.AddHours(-48).UtcDateTime;
+    private static readonly DateTime AgedEmpty4HoursTimestampUtc = FixedNowUtc.AddHours(-4).UtcDateTime;
 
     private const long TestMinCacheBytes = 1024L;
+    private const long OneMegabyte = 1024L * 1024L;
 
     [Fact]
     public void HeuristicCacheDiscovery_UnknownAppsAcrossAllScanRoots_ClassifiesConfidenceTiersAndIgnoresSmallCaches()
@@ -57,9 +61,17 @@ public sealed class HeuristicAndTempLeakTests
 
         IReadOnlyList<PortableDiscoveredSubItem> discovered = discovery.Discover(sandbox.DriveRoot);
 
-        Assert.Equal(6, discovered.Count);
+        Assert.Equal(5, discovered.Count);
         Assert.DoesNotContain(discovered, item =>
             string.Equals(item.AppName, "TinyApp", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(discovered, item =>
+            string.Equals(item.AppName, "MediaTool", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(item.FullPath, genericCacheDir, StringComparison.OrdinalIgnoreCase));
+        Assert.All(discovered, item =>
+        {
+            Assert.Equal(HeuristicConfidence.High, item.Confidence);
+            Assert.True(item.CheckedByDefault);
+        });
 
         for (int index = 1; index < discovered.Count; index++)
         {
@@ -109,22 +121,12 @@ public sealed class HeuristicAndTempLeakTests
         PortableDiscoveredSubItem updaterItem = FindSubItemByPath(discovered, updaterPendingDir);
         Assert.Equal("SlackClone", updaterItem.AppName);
         Assert.Equal("pending", updaterItem.RelativeLeafLabel);
-        Assert.Equal(HeuristicConfidence.Medium, updaterItem.Confidence);
-        Assert.False(updaterItem.CheckedByDefault);
+        Assert.Equal(HeuristicConfidence.High, updaterItem.Confidence);
+        Assert.True(updaterItem.CheckedByDefault);
         Assert.True(updaterItem.IsSelectable);
         Assert.Equal(3584L, updaterItem.ReclaimableBytes);
         Assert.Equal(1L, updaterItem.ItemCount);
         AssertValidSubItemPlanAndConfig(updaterItem);
-
-        PortableDiscoveredSubItem mediaToolItem = FindSubItemByPath(discovered, genericCacheDir);
-        Assert.Equal("MediaTool", mediaToolItem.AppName);
-        Assert.Equal("Cache", mediaToolItem.RelativeLeafLabel);
-        Assert.Equal(HeuristicConfidence.Medium, mediaToolItem.Confidence);
-        Assert.False(mediaToolItem.CheckedByDefault);
-        Assert.True(mediaToolItem.IsSelectable);
-        Assert.Equal(2048L, mediaToolItem.ReclaimableBytes);
-        Assert.Equal(1L, mediaToolItem.ItemCount);
-        AssertValidSubItemPlanAndConfig(mediaToolItem);
     }
 
     [Fact]
@@ -247,10 +249,12 @@ public sealed class HeuristicAndTempLeakTests
         HeuristicCacheDiscovery discovery = CreateHeuristicDiscovery(sandbox, minCacheBytes: TestMinCacheBytes);
 
         IReadOnlyList<PortableDiscoveredSubItem> baseline = discovery.Discover(sandbox.DriveRoot);
-        Assert.Equal(3, baseline.Count);
+        Assert.Equal(2, baseline.Count);
+        Assert.All(baseline, item => Assert.Equal(HeuristicConfidence.High, item.Confidence));
         Assert.DoesNotContain(baseline, item =>
             item.FullPath.Contains(@"Google\Chrome", StringComparison.OrdinalIgnoreCase)
-            || item.FullPath.Contains("Spotify", StringComparison.OrdinalIgnoreCase));
+            || item.FullPath.Contains("Spotify", StringComparison.OrdinalIgnoreCase)
+            || item.FullPath.Contains("HybridManagedApp", StringComparison.OrdinalIgnoreCase));
 
         HashSet<string> excludedRoots = new(StringComparer.OrdinalIgnoreCase)
         {
@@ -264,6 +268,7 @@ public sealed class HeuristicAndTempLeakTests
         PortableDiscoveredSubItem remaining = Assert.Single(filtered);
         Assert.Equal("IndependentApp", remaining.AppName);
         Assert.Equal(independentCacheDir, remaining.FullPath, ignoreCase: true);
+        Assert.Equal(HeuristicConfidence.High, remaining.Confidence);
         Assert.Equal(3072L, remaining.ReclaimableBytes);
     }
 
@@ -397,9 +402,14 @@ public sealed class HeuristicAndTempLeakTests
             VeryFreshDescendantTimestampUtc);
         sandbox.SetDirectoryWriteTimeUtc(freshDescendantDir, AgedClusterTimestampUtc);
 
-        string staleEmptyOwnedByV2 = sandbox.CreateDirectory(
+        string staleEmpty30h = sandbox.CreateDirectory(
             Path.Combine(sandbox.TempPath, "stale_empty_30h"),
             StaleEmptyOverlapTimestampUtc);
+        expectedEmptyFloodPaths.Add(staleEmpty30h);
+
+        string freshEmpty1h = sandbox.CreateDirectory(
+            Path.Combine(sandbox.TempPath, "fresh_empty_1h"),
+            FreshEmptyTimestampUtc);
 
         string vsInstallerOwnedByV2 = CreateAgedTempClusterFolder(
             sandbox,
@@ -432,8 +442,8 @@ public sealed class HeuristicAndTempLeakTests
 
         Assert.Equal(0, result.ProtectedActiveInstallerCount);
         Assert.Equal(11, result.RepeatedClusterFolderCount);
-        Assert.Equal(10, result.EmptyOrphanFloodCount);
-        Assert.Equal(21, result.SafeClusterItems.Count);
+        Assert.Equal(11, result.EmptyOrphanFloodCount);
+        Assert.Equal(22, result.SafeClusterItems.Count);
         Assert.Equal(expectedTotalBytes, result.TotalReclaimableBytes);
         Assert.Contains(sandbox.TempPath, result.AllowedDeleteRoots, StringComparer.OrdinalIgnoreCase);
 
@@ -468,7 +478,7 @@ public sealed class HeuristicAndTempLeakTests
         [
             freshDir,
             freshDescendantDir,
-            staleEmptyOwnedByV2,
+            freshEmpty1h,
             vsInstallerOwnedByV2,
             unrelatedUserDir,
             .. belowThresholdSiblings
@@ -614,20 +624,26 @@ public sealed class HeuristicAndTempLeakTests
     {
         using IsolatedSandbox sandbox = new();
 
-        string highCacheDir = Path.Combine(sandbox.LocalAppDataPath, "RenderApp", "GPUCache");
-        string highFilePath = sandbox.CreateFileWithSize(
-            Path.Combine(highCacheDir, "shader.bin"),
+        string selectedHighDir = Path.Combine(sandbox.LocalAppDataPath, "RenderApp", "GPUCache");
+        string selectedHighFilePath = sandbox.CreateFileWithSize(
+            Path.Combine(selectedHighDir, "shader.bin"),
             2048,
             CacheTimestampUtc);
-        string highNestedDir = Path.Combine(highCacheDir, "nested");
-        string highNestedFilePath = sandbox.CreateFileWithSize(
-            Path.Combine(highNestedDir, "blob.dat"),
+        string selectedHighNestedDir = Path.Combine(selectedHighDir, "nested");
+        string selectedHighNestedFilePath = sandbox.CreateFileWithSize(
+            Path.Combine(selectedHighNestedDir, "blob.dat"),
             1024,
             CacheTimestampUtc);
 
-        string mediumCacheDir = Path.Combine(sandbox.LocalAppDataPath, "NotePadClone", "Cache");
-        string mediumFilePath = sandbox.CreateFileWithSize(
-            Path.Combine(mediumCacheDir, "entry.cache"),
+        string unselectedHighDir = Path.Combine(sandbox.LocalAppDataPath, "ShaderTool", "Code Cache");
+        string unselectedHighFilePath = sandbox.CreateFileWithSize(
+            Path.Combine(unselectedHighDir, "bytecode.jsc"),
+            4096,
+            CacheTimestampUtc);
+
+        string genericCacheDir = Path.Combine(sandbox.LocalAppDataPath, "NotePadClone", "Cache");
+        string genericCacheFilePath = sandbox.CreateFileWithSize(
+            Path.Combine(genericCacheDir, "entry.cache"),
             4096,
             CacheTimestampUtc);
 
@@ -637,12 +653,16 @@ public sealed class HeuristicAndTempLeakTests
         IReadOnlyList<PortableDiscoveredSubItem> subItems = discovery.Discover(sandbox.DriveRoot);
 
         Assert.Equal(2, subItems.Count);
-        PortableDiscoveredSubItem highSubItem = FindSubItemByPath(subItems, highCacheDir);
-        PortableDiscoveredSubItem mediumSubItem = FindSubItemByPath(subItems, mediumCacheDir);
-        Assert.Equal(HeuristicConfidence.High, highSubItem.Confidence);
-        Assert.True(highSubItem.CheckedByDefault);
-        Assert.Equal(HeuristicConfidence.Medium, mediumSubItem.Confidence);
-        Assert.False(mediumSubItem.CheckedByDefault);
+        Assert.DoesNotContain(subItems, item =>
+            string.Equals(item.AppName, "NotePadClone", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(item.FullPath, genericCacheDir, StringComparison.OrdinalIgnoreCase));
+
+        PortableDiscoveredSubItem selectedHighSubItem = FindSubItemByPath(subItems, selectedHighDir);
+        PortableDiscoveredSubItem unselectedHighSubItem = FindSubItemByPath(subItems, unselectedHighDir);
+        Assert.Equal(HeuristicConfidence.High, selectedHighSubItem.Confidence);
+        Assert.True(selectedHighSubItem.CheckedByDefault);
+        Assert.Equal(HeuristicConfidence.High, unselectedHighSubItem.Confidence);
+        Assert.True(unselectedHighSubItem.CheckedByDefault);
 
         PortableScanResult scanResult = BuildHeuristicScanResult(sandbox, subItems);
         PortableCleanupEngine engine = CreateEngine(sandbox);
@@ -650,7 +670,7 @@ public sealed class HeuristicAndTempLeakTests
         PortableCleanResult cleanResult = await engine.CleanAsync(
             scanResult,
             new HashSet<string>(StringComparer.OrdinalIgnoreCase) { PortableCategoryIds.SmartDiscoveredAppCaches },
-            selectedSubItemIds: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { highSubItem.Id },
+            selectedSubItemIds: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { selectedHighSubItem.Id },
             progress: null,
             cancellationToken: default);
 
@@ -661,12 +681,14 @@ public sealed class HeuristicAndTempLeakTests
         Assert.Equal(0, outcome.LockedSkippedCount);
         Assert.Equal(0, outcome.GuardrailRejectedCount);
 
-        Assert.False(File.Exists(highFilePath));
-        Assert.False(File.Exists(highNestedFilePath));
-        Assert.False(Directory.Exists(highNestedDir));
-        Assert.True(Directory.Exists(highCacheDir));
-        Assert.True(File.Exists(mediumFilePath));
-        Assert.Equal(4096L, new FileInfo(mediumFilePath).Length);
+        Assert.False(File.Exists(selectedHighFilePath));
+        Assert.False(File.Exists(selectedHighNestedFilePath));
+        Assert.False(Directory.Exists(selectedHighNestedDir));
+        Assert.True(Directory.Exists(selectedHighDir));
+        Assert.True(File.Exists(unselectedHighFilePath));
+        Assert.Equal(4096L, new FileInfo(unselectedHighFilePath).Length);
+        Assert.True(File.Exists(genericCacheFilePath));
+        Assert.Equal(4096L, new FileInfo(genericCacheFilePath).Length);
     }
 
     [Fact]
@@ -686,9 +708,9 @@ public sealed class HeuristicAndTempLeakTests
             2048,
             CacheTimestampUtc);
 
-        string mediumDir = Path.Combine(sandbox.LocalAppDataPath, "NotePadClone", "Cache");
-        string mediumFile = sandbox.CreateFileWithSize(
-            Path.Combine(mediumDir, "entry.cache"),
+        string genericCacheDir = Path.Combine(sandbox.LocalAppDataPath, "NotePadClone", "Cache");
+        string genericCacheFile = sandbox.CreateFileWithSize(
+            Path.Combine(genericCacheDir, "entry.cache"),
             4096,
             CacheTimestampUtc);
 
@@ -701,7 +723,11 @@ public sealed class HeuristicAndTempLeakTests
             minCacheBytes: TestMinCacheBytes);
         IReadOnlyList<PortableDiscoveredSubItem> subItems = discovery.Discover(sandbox.DriveRoot);
 
-        Assert.Equal(3, subItems.Count);
+        Assert.Equal(2, subItems.Count);
+        Assert.DoesNotContain(subItems, item =>
+            string.Equals(item.FullPath, genericCacheDir, StringComparison.OrdinalIgnoreCase));
+        Assert.All(subItems, item => Assert.Equal(HeuristicConfidence.High, item.Confidence));
+
         PortableDiscoveredSubItem idleHighSubItem = FindSubItemByPath(subItems, idleHighDir);
         PortableDiscoveredSubItem liveStartSubItem = FindSubItemByPath(subItems, liveStartDir);
         Assert.True(idleHighSubItem.IsSelectable);
@@ -733,8 +759,235 @@ public sealed class HeuristicAndTempLeakTests
         Assert.False(File.Exists(idleHighFile));
         Assert.True(File.Exists(liveStartFile));
         Assert.Equal(2048L, new FileInfo(liveStartFile).Length);
-        Assert.True(File.Exists(mediumFile));
-        Assert.Equal(4096L, new FileInfo(mediumFile).Length);
+        Assert.True(File.Exists(genericCacheFile));
+        Assert.Equal(4096L, new FileInfo(genericCacheFile).Length);
+    }
+
+    [Fact]
+    public void HeuristicCacheDiscovery_DepthSevenElectronCacheAnd20MbThreshold_DiscoversHighAndRejectsMedium()
+    {
+        using IsolatedSandbox sandbox = new();
+
+        string deepElectronCacheDir = Path.Combine(
+            sandbox.LocalAppDataPath,
+            "VendorCorp",
+            "DeepSuite",
+            "User Data",
+            "Default",
+            "Cache",
+            "Cache_Data");
+        CreateSizedFileInSandbox(
+            sandbox,
+            Path.Combine(deepElectronCacheDir, "f_0001"),
+            21L * OneMegabyte,
+            CacheTimestampUtc);
+
+        string smallAppCacheDir = Path.Combine(sandbox.LocalAppDataPath, "SmallApp", "Code Cache");
+        CreateSizedFileInSandbox(
+            sandbox,
+            Path.Combine(smallAppCacheDir, "script.jsc"),
+            15L * OneMegabyte,
+            CacheTimestampUtc);
+
+        string ambiguousCacheDir = Path.Combine(sandbox.LocalAppDataPath, "AmbiguousApp", "Cache");
+        CreateSizedFileInSandbox(
+            sandbox,
+            Path.Combine(ambiguousCacheDir, "payload.dat"),
+            80L * OneMegabyte,
+            CacheTimestampUtc);
+
+        StampDirectoryTreeBottomUp(sandbox, sandbox.UserProfilePath, CacheTimestampUtc);
+
+        HeuristicCacheDiscovery discovery = CreateHeuristicDiscovery(sandbox, minCacheBytes: null);
+
+        IReadOnlyList<PortableDiscoveredSubItem> discovered = discovery.Discover(sandbox.DriveRoot);
+
+        Assert.DoesNotContain(discovered, item => item.Confidence == HeuristicConfidence.Medium);
+        Assert.DoesNotContain(discovered, item =>
+            string.Equals(item.AppName, "SmallApp", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(discovered, item =>
+            string.Equals(item.AppName, "AmbiguousApp", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(item.FullPath, ambiguousCacheDir, StringComparison.OrdinalIgnoreCase));
+
+        PortableDiscoveredSubItem deepItem = Assert.Single(discovered);
+        Assert.Equal("VendorCorp", deepItem.AppName);
+        Assert.Equal(@"DeepSuite\User Data\Default\Cache\Cache_Data", deepItem.RelativeLeafLabel);
+        Assert.Equal(deepElectronCacheDir, deepItem.FullPath, ignoreCase: true);
+        Assert.Equal(HeuristicConfidence.High, deepItem.Confidence);
+        Assert.True(deepItem.CheckedByDefault);
+        Assert.True(deepItem.IsSelectable);
+        Assert.Equal(21L * OneMegabyte, deepItem.ReclaimableBytes);
+        Assert.Equal(1L, deepItem.ItemCount);
+        AssertValidSubItemPlanAndConfig(deepItem);
+    }
+
+    [Fact]
+    public async Task TempClusterLeakDetector_EmptyOrphanFloodAged48Hours_DetectedAndDeduplicatedAgainstTempFiles()
+    {
+        using IsolatedSandbox sandbox = new();
+        sandbox.SetDirectoryWriteTimeUtc(sandbox.WslCrashesPath, FixedNowUtc.UtcDateTime);
+
+        List<string> aged48hPaths = [];
+        for (int index = 1; index <= 6; index++)
+        {
+            aged48hPaths.Add(sandbox.CreateDirectory(
+                Path.Combine(sandbox.TempPath, $"orphan_48h_{index:D2}"),
+                AgedEmpty48HoursTimestampUtc));
+        }
+
+        List<string> aged4hPaths = [];
+        for (int index = 1; index <= 6; index++)
+        {
+            aged4hPaths.Add(sandbox.CreateDirectory(
+                Path.Combine(sandbox.TempPath, $"orphan_4h_{index:D2}"),
+                AgedEmpty4HoursTimestampUtc));
+        }
+
+        TempClusterLeakDetector detector = CreateTempClusterDetector(sandbox);
+        TempClusterDetectionResult detection = detector.Detect(sandbox.DriveRoot);
+
+        Assert.Equal(12, detection.EmptyOrphanFloodCount);
+        Assert.Equal(12, detection.SafeClusterItems.Count);
+        foreach (string expectedPath in aged48hPaths.Concat(aged4hPaths))
+        {
+            AgeDeleteItem matched = Assert.Single(
+                detection.SafeClusterItems,
+                item => string.Equals(item.Path, expectedPath, StringComparison.OrdinalIgnoreCase));
+            Assert.Equal("temp-cluster-empty-flood", matched.RuleId);
+            Assert.Equal(0L, matched.SizeBytes);
+        }
+
+        PortableCleanupEngine engine = CreateEngine(sandbox);
+        PortableScanResult scanResult = await engine.ScanAsync();
+
+        PortableCategoryScanItem tempFilesCategory = FindCategory(scanResult, PortableCategoryIds.TempFiles);
+        PortableCategoryScanItem tempClusterCategory = FindCategory(scanResult, PortableCategoryIds.TempClusterLeaks);
+        Assert.NotNull(tempFilesCategory.Plan);
+        Assert.NotNull(tempClusterCategory.Plan);
+
+        List<string> tempFilesPlannedPaths = tempFilesCategory.Plan.AgeDeleteItems
+            .Select(item => item.Path)
+            .ToList();
+        List<string> tempClusterPlannedPaths = tempClusterCategory.Plan.AgeDeleteItems
+            .Select(item => item.Path)
+            .ToList();
+
+        Assert.Equal(6, tempFilesPlannedPaths.Count);
+        Assert.Equal(6, tempClusterPlannedPaths.Count);
+        Assert.Equal(6L, tempClusterCategory.ItemCount);
+
+        foreach (string path48h in aged48hPaths)
+        {
+            Assert.Contains(path48h, tempFilesPlannedPaths, StringComparer.OrdinalIgnoreCase);
+            Assert.DoesNotContain(path48h, tempClusterPlannedPaths, StringComparer.OrdinalIgnoreCase);
+        }
+
+        foreach (string path4h in aged4hPaths)
+        {
+            Assert.Contains(path4h, tempClusterPlannedPaths, StringComparer.OrdinalIgnoreCase);
+            Assert.DoesNotContain(path4h, tempFilesPlannedPaths, StringComparer.OrdinalIgnoreCase);
+        }
+
+        Assert.Empty(tempFilesPlannedPaths.Intersect(tempClusterPlannedPaths, StringComparer.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void WindowsRestartManagerBoundary_DefaultTimeout_IsFourSeconds()
+    {
+        Assert.Equal(
+            TimeSpan.FromMilliseconds(4000),
+            WindowsRestartManagerBoundary.DefaultRestartManagerTimeout);
+    }
+
+    [Fact]
+    public async Task PortableCleanupEngine_TamperedMediumConfidenceSubItem_HardRejectedWithoutDeletingFiles()
+    {
+        using IsolatedSandbox sandbox = new();
+
+        string tamperedCacheDir = Path.Combine(sandbox.LocalAppDataPath, "AmbiguousApp", "Cache");
+        string targetFilePath = sandbox.CreateFileWithSize(
+            Path.Combine(tamperedCacheDir, "precious-cache.dat"),
+            4096,
+            CacheTimestampUtc);
+        StampDirectoryTreeBottomUp(sandbox, sandbox.UserProfilePath, CacheTimestampUtc);
+
+        WindowsFileSystemBoundary fileSystem = new();
+        string normalizedLeafPath = PathNormalization.TrimTrailingSeparatorUnlessDriveRoot(
+            fileSystem.NormalizeLongPath(tamperedCacheDir));
+
+        ResolvedConfig trustedConfig = new()
+        {
+            SchemaVersion = PlanGenerator.SupportedPlanSchemaVersion,
+            TargetDrive = sandbox.DriveRoot,
+            ScanDepth = 3,
+            Machine = new ResolvedMachineProfile("SANDBOXHOST", "Portable", string.Empty),
+            DefaultDatabasePath = string.Empty,
+            UserProfilePath = sandbox.UserProfilePath,
+            LocalAppDataPath = sandbox.LocalAppDataPath,
+            KnownScanRoots = [],
+            ActiveDevProcesses = [],
+            AgeDeleteRules =
+            [
+                new ResolvedAgeDeleteRule
+                {
+                    Id = "tampered-medium-files",
+                    Tier = RuleTier.Safe,
+                    ResolvedRoot = normalizedLeafPath,
+                    TargetKind = TargetEntryKind.File,
+                    EmptyOnly = false,
+                    GlobPatterns = [],
+                    MinAgeHours = 0
+                }
+            ],
+            ToolCommandRules = [],
+            ReportOnlyRules = []
+        };
+
+        StubProcessInspector processInspector = new();
+        PlanGenerator planGenerator = new(
+            fileSystem,
+            processInspector,
+            new WslAdvisor(fileSystem, processInspector),
+            new FixedTimeProvider(FixedNowUtc));
+        CleanupPlan validPlan = planGenerator.Generate(trustedConfig, PlanTier.Safe);
+        Assert.Single(validPlan.AgeDeleteItems);
+
+        const string tamperedSubItemId = "heuristic-local-ambiguousapp-cache";
+        PortableDiscoveredSubItem tamperedSubItem = new()
+        {
+            Id = tamperedSubItemId,
+            AppName = "AmbiguousApp",
+            RelativeLeafLabel = "Cache",
+            FullPath = normalizedLeafPath,
+            ReclaimableBytes = 4096L,
+            ItemCount = 1L,
+            Confidence = HeuristicConfidence.Medium,
+            IsSelectable = true,
+            CheckedByDefault = true,
+            BlockingProcesses = [],
+            RequiredClosedProcesses = [],
+            Plan = validPlan,
+            TrustedConfig = trustedConfig
+        };
+
+        PortableScanResult tamperedScanResult = BuildHeuristicScanResult(sandbox, [tamperedSubItem]);
+        PortableCleanupEngine engine = CreateEngine(sandbox);
+
+        PortableCleanResult cleanResult = await engine.CleanAsync(
+            tamperedScanResult,
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase) { PortableCategoryIds.SmartDiscoveredAppCaches },
+            selectedSubItemIds: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { tamperedSubItemId },
+            progress: null,
+            cancellationToken: default);
+
+        PortableCategoryAuditEntry outcome = FindOutcome(cleanResult, PortableCategoryIds.SmartDiscoveredAppCaches);
+        Assert.Equal(PortableCategoryCleanStatus.Failed, outcome.Status);
+        Assert.True(outcome.GuardrailRejectedCount >= 1);
+        Assert.Equal(0, outcome.DeletedCount);
+        Assert.Equal(0L, outcome.BytesFreed);
+        Assert.Equal(0, outcome.LockedSkippedCount);
+        Assert.True(File.Exists(targetFilePath));
+        Assert.Equal(4096L, new FileInfo(targetFilePath).Length);
     }
 
     private static HeuristicCacheDiscovery CreateHeuristicDiscovery(
@@ -743,7 +996,7 @@ public sealed class HeuristicAndTempLeakTests
         IProcessInspector? processInspector = null,
         IProcessExecutableInspector? processExecutableInspector = null,
         IFileLockInspector? fileLockInspector = null,
-        long minCacheBytes = TestMinCacheBytes)
+        long? minCacheBytes = TestMinCacheBytes)
     {
         HeuristicDiscoveryBoundaries boundaries = new(
             fileSystem ?? new WindowsFileSystemBoundary(),
@@ -752,10 +1005,9 @@ public sealed class HeuristicAndTempLeakTests
             fileLockInspector ?? new InlineFileLockInspector(),
             StubSystemEnvironmentBoundary.ForSandbox(sandbox));
 
-        return new HeuristicCacheDiscovery(
-            boundaries,
-            new FixedTimeProvider(FixedNowUtc),
-            minCacheBytes);
+        return minCacheBytes.HasValue
+            ? new HeuristicCacheDiscovery(boundaries, new FixedTimeProvider(FixedNowUtc), minCacheBytes.Value)
+            : new HeuristicCacheDiscovery(boundaries, new FixedTimeProvider(FixedNowUtc));
     }
 
     private static TempClusterLeakDetector CreateTempClusterDetector(
@@ -867,6 +1119,34 @@ public sealed class HeuristicAndTempLeakTests
         sandbox.CreateFileWithSize(Path.Combine(folderPath, fileName), payloadBytes, timestampUtc);
         sandbox.SetDirectoryWriteTimeUtc(folderPath, timestampUtc);
         return folderPath;
+    }
+
+    private static string CreateSizedFileInSandbox(
+        IsolatedSandbox sandbox,
+        string path,
+        long sizeBytes,
+        DateTime lastWriteTimeUtc)
+    {
+        string fullPath = Path.GetFullPath(path);
+        if (!PathNormalization.IsEqualOrDescendantOf(fullPath, sandbox.RootPath))
+        {
+            throw new InvalidOperationException(
+                $"Path '{fullPath}' escapes sandbox root '{sandbox.RootPath}'.");
+        }
+
+        string? parent = Path.GetDirectoryName(fullPath);
+        if (!string.IsNullOrEmpty(parent))
+        {
+            Directory.CreateDirectory(parent);
+        }
+
+        using (FileStream stream = new(fullPath, FileMode.Create, FileAccess.Write, FileShare.None))
+        {
+            stream.SetLength(sizeBytes);
+        }
+
+        File.SetLastWriteTimeUtc(fullPath, lastWriteTimeUtc);
+        return fullPath;
     }
 
     private static void StampDirectoryTreeBottomUp(IsolatedSandbox sandbox, string rootDir, DateTime timestampUtc)

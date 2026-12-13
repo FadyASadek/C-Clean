@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Cclean.Boundaries;
 using Cclean.Config;
 using Cclean.Planning;
 using Cclean.Safety;
@@ -21,7 +22,6 @@ public sealed partial class TempClusterLeakDetector
     public const int MinRepeatedSiblingClusterCount = 5;
     public const int MinEmptyOrphanFloodCount = 10;
 
-    private const double EmptyDirOverlapThresholdHours = 24.0;
     private const double VsInstallerOverlapThresholdHours = 6.0;
     private const int MaxRestartManagerSampleFiles = 32;
     private const int MinSiblingPrefixLength = 3;
@@ -31,7 +31,7 @@ public sealed partial class TempClusterLeakDetector
     private const string SiblingClusterRuleId = "temp-cluster-sibling-group";
     private const string EmptyFloodRuleId = "temp-cluster-empty-flood";
 
-    private static readonly TimeSpan RestartManagerTimeout = TimeSpan.FromMilliseconds(1500);
+    private static readonly TimeSpan RestartManagerTimeout = WindowsRestartManagerBoundary.DefaultRestartManagerTimeout;
 
     private static readonly HashSet<string> PriorityLockSampleExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -176,12 +176,7 @@ public sealed partial class TempClusterLeakDetector
         bool isEmptyDirectory = folder.Inspection.FileCount == 0 && folder.Inspection.DirectoryCount == 0;
         if (isEmptyDirectory)
         {
-            // Keep strictly below 24h so empty directories already handled by built-in temp-files are never double-counted.
-            if (!MeetsMinimumAge(folder.NewestActivityUtc, nowUtc, EmptyDirOverlapThresholdHours))
-            {
-                emptyFolders.Add(folder);
-            }
-
+            emptyFolders.Add(folder);
             return;
         }
 

@@ -15,6 +15,7 @@ public static class PortableCategoryIds
     public const string AppCaches = "app-caches";
     public const string WindowsUpdateCache = "windows-update-cache";
     public const string RecycleBin = "recycle-bin";
+    public const string RecycleBinAged = "recycle-bin-aged";
     public const string DevCaches = "dev-caches";
     public const string TempClusterLeaks = "temp-cluster-leaks";
     public const string SmartDiscoveredAppCaches = "smart-discovered-app-caches";
@@ -141,6 +142,7 @@ public sealed class PortableCatalogBuilder(
             BuildGpuDriverCachesCategory(environment),
             BuildCreatorWorkCachesCategory(environment),
             BuildWindowsUpdateCategory(environment),
+            BuildRecycleBinAgedCategory(),
             BuildRecycleBinCategory(),
             BuildDevCachesCategory(environment),
             BuildWindowsOldCategory(environment),
@@ -624,6 +626,22 @@ public sealed class PortableCatalogBuilder(
             environment.TargetDrive));
         return rules;
     }
+
+    private static PortableCategoryDefinition BuildRecycleBinAgedCategory() =>
+        new()
+        {
+            Id = PortableCategoryIds.RecycleBinAged,
+            Kind = PortableCategoryKind.RecycleBinAged,
+            TitleKey = PortableTextKeys.CatRecycleBinAgedTitle,
+            DescriptionKey = PortableTextKeys.CatRecycleBinAgedDesc,
+            CheckedByDefault = false,
+            RequiresElevation = false,
+            RequiresWindowsUpdateIdle = false,
+            HideWhenAbsent = false,
+            BlockingProcessNames = [],
+            RuleGroups = [],
+            DetectedOnMachine = true
+        };
 
     private static PortableCategoryDefinition BuildRecycleBinCategory() =>
         new()

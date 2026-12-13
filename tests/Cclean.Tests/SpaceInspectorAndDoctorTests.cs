@@ -721,12 +721,17 @@ public sealed class SpaceInspectorAndDoctorTests
         PortableCategoryAuditEntry windowsOldOutcome = FindOutcome(windowsOldClean, PortableCategoryIds.WindowsOld);
         Assert.Equal(PortableCategoryCleanStatus.Cleaned, windowsOldOutcome.Status);
         Assert.Equal(0, windowsOldOutcome.GuardrailRejectedCount);
-        Assert.Equal(2, actionRunner.Commands.Count);
+        Assert.Equal(3, actionRunner.Commands.Count);
         Assert.Equal("reg.exe", actionRunner.Commands[0].Executable, StringComparer.OrdinalIgnoreCase);
+        Assert.StartsWith("add ", actionRunner.Commands[0].Arguments, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("Previous Installations", actionRunner.Commands[0].Arguments, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("StateFlags0099", actionRunner.Commands[0].Arguments, StringComparison.OrdinalIgnoreCase);
         Assert.Equal("cleanmgr.exe", actionRunner.Commands[1].Executable, StringComparer.OrdinalIgnoreCase);
         Assert.Equal("/sagerun:99", actionRunner.Commands[1].Arguments);
+        Assert.Equal("reg.exe", actionRunner.Commands[2].Executable, StringComparer.OrdinalIgnoreCase);
+        Assert.StartsWith("delete ", actionRunner.Commands[2].Arguments, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Previous Installations", actionRunner.Commands[2].Arguments, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("/v StateFlags0099 /f", actionRunner.Commands[2].Arguments, StringComparison.OrdinalIgnoreCase);
         Assert.Equal(0, boundary.DeleteCallCount);
         Assert.True(File.Exists(windowsOldFile));
 

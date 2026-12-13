@@ -133,9 +133,9 @@ public sealed record HeuristicDiscoveryBoundaries(
 
 public sealed class HeuristicCacheDiscovery
 {
-    public const long DefaultMinCacheBytes = 50L * 1024 * 1024;
+    public const long DefaultMinCacheBytes = 20L * 1024 * 1024;
 
-    private const int MaxWalkDepth = 5;
+    private const int MaxWalkDepth = 7;
     private const int MaxRestartManagerSampleFiles = 32;
     private const int MinAlphanumericAppNameLength = 3;
     private const int DefaultPortableScanDepth = 3;
@@ -144,7 +144,7 @@ public sealed class HeuristicCacheDiscovery
     private const string CacheDataSegmentName = "Cache_Data";
     private const string PendingSegmentName = "pending";
 
-    private static readonly TimeSpan RestartManagerTimeout = TimeSpan.FromMilliseconds(1500);
+    private static readonly TimeSpan RestartManagerTimeout = WindowsRestartManagerBoundary.DefaultRestartManagerTimeout;
 
     private static readonly HashSet<string> BuiltInCoveredTopLevelSegments = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -451,12 +451,9 @@ public sealed class HeuristicCacheDiscovery
         Queue<WalkNode> pendingNodes)
     {
         LeafDecision decision = ClassifyChildDirectory(childStep.ParentNode.CurrentName, childStep.ChildEntry);
-        if (decision is LeafDecision.MatchHigh or LeafDecision.MatchMedium)
+        if (decision == LeafDecision.MatchHigh)
         {
-            HeuristicConfidence confidence = decision == LeafDecision.MatchHigh
-                ? HeuristicConfidence.High
-                : HeuristicConfidence.Medium;
-            EvaluateMatchedLeaf(CreateMatchedLeafCandidate(childStep, confidence), state);
+            EvaluateMatchedLeaf(CreateMatchedLeafCandidate(childStep), state);
             return;
         }
 
@@ -466,7 +463,7 @@ public sealed class HeuristicCacheDiscovery
         }
     }
 
-    private LeafDecision ClassifyChildDirectory(string parentName, DirectoryEntrySnapshot childEntry)
+    private static LeafDecision ClassifyChildDirectory(string parentName, DirectoryEntrySnapshot childEntry)
     {
         if (string.Equals(childEntry.Name, UserDataSegmentName, StringComparison.OrdinalIgnoreCase))
         {
@@ -474,21 +471,10 @@ public sealed class HeuristicCacheDiscovery
         }
 
         if (IsHighConfidenceTwoSegmentLeaf(parentName, childEntry.Name)
-            || HighConfidenceSingleSegmentLeaves.Contains(childEntry.Name))
+            || HighConfidenceSingleSegmentLeaves.Contains(childEntry.Name)
+            || IsUpdaterPendingLeaf(parentName, childEntry.Name))
         {
             return LeafDecision.MatchHigh;
-        }
-
-        if (IsUpdaterPendingLeaf(parentName, childEntry.Name))
-        {
-            return LeafDecision.MatchMedium;
-        }
-
-        if (IsStandaloneCacheSegment(childEntry.Name))
-        {
-            return HasDirectSubdirectory(childEntry.FullPath, CacheDataSegmentName)
-                ? LeafDecision.Descend
-                : LeafDecision.MatchMedium;
         }
 
         return LeafDecision.Descend;
@@ -677,9 +663,9 @@ public sealed class HeuristicCacheDiscovery
             FullPath = input.Candidate.LeafPath,
             ReclaimableBytes = reclaimableBytes,
             ItemCount = itemCount,
-            Confidence = input.Candidate.Confidence,
+            Confidence = HeuristicConfidence.High,
             IsSelectable = isSelectable,
-            CheckedByDefault = isSelectable && input.Candidate.Confidence == HeuristicConfidence.High,
+            CheckedByDefault = isSelectable,
             BlockingProcesses = input.BlockingProcesses,
             RequiredClosedProcesses = BuildRequiredClosedProcesses(
                 input.AppName,
@@ -851,17 +837,14 @@ public sealed class HeuristicCacheDiscovery
             MinAgeHours = 0
         };
 
-    private static MatchedLeafCandidate CreateMatchedLeafCandidate(
-        ChildDirectoryStep childStep,
-        HeuristicConfidence confidence) =>
+    private static MatchedLeafCandidate CreateMatchedLeafCandidate(ChildDirectoryStep childStep) =>
         new()
         {
             RootTag = childStep.ParentNode.RootTag,
             AppRootDirectory = childStep.ParentNode.AppRootDirectory,
             TopLevelSegment = childStep.ParentNode.TopLevelSegment,
             LeafPath = childStep.ChildEntry.FullPath,
-            RelativeFromScanRoot = childStep.RelativeFromScanRoot,
-            Confidence = confidence
+            RelativeFromScanRoot = childStep.RelativeFromScanRoot
         };
 
     private static WalkNode CreateDescendantWalkNode(ChildDirectoryStep childStep) =>
@@ -892,7 +875,7 @@ public sealed class HeuristicCacheDiscovery
         || IsWithinAnyExcludedRoot(entry.FullPath, context.ExcludedRoots);
 
     private static bool IsHighConfidenceTwoSegmentLeaf(string parentName, string childName) =>
-        (IsStandaloneCacheSegment(parentName)
+        (IsCacheParentSegment(parentName)
             && string.Equals(childName, CacheDataSegmentName, StringComparison.OrdinalIgnoreCase))
         || (string.Equals(parentName, "Service Worker", StringComparison.OrdinalIgnoreCase)
             && string.Equals(childName, "CacheStorage", StringComparison.OrdinalIgnoreCase))
@@ -904,16 +887,9 @@ public sealed class HeuristicCacheDiscovery
         && parentName.Length > UpdaterFolderSuffix.Length
         && string.Equals(childName, PendingSegmentName, StringComparison.OrdinalIgnoreCase);
 
-    private static bool IsStandaloneCacheSegment(string directoryName) =>
+    private static bool IsCacheParentSegment(string directoryName) =>
         string.Equals(directoryName, "Cache", StringComparison.OrdinalIgnoreCase)
         || string.Equals(directoryName, "Caches", StringComparison.OrdinalIgnoreCase);
-
-    private bool HasDirectSubdirectory(string directoryPath, string childDirectoryName)
-    {
-        string childPath = Path.Combine(directoryPath, childDirectoryName);
-        return _boundaries.FileSystem.TryGetRawAttributes(childPath, out int childAttributes)
-            && FileAttributeFlags.IsDirectory(childAttributes);
-    }
 
     private IReadOnlyList<string> NormalizeExcludedPaths(IReadOnlySet<string>? excludedRootPaths)
     {
@@ -1065,8 +1041,7 @@ public sealed class HeuristicCacheDiscovery
     private enum LeafDecision
     {
         Descend,
-        MatchHigh,
-        MatchMedium
+        MatchHigh
     }
 
     private sealed record ScanRootSpec(string Tag, string Path);
@@ -1118,7 +1093,6 @@ public sealed class HeuristicCacheDiscovery
         public required string TopLevelSegment { get; init; }
         public required string LeafPath { get; init; }
         public required string RelativeFromScanRoot { get; init; }
-        public required HeuristicConfidence Confidence { get; init; }
     }
 
     private sealed record LeafSubtreeAudit(
