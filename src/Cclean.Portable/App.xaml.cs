@@ -14,10 +14,12 @@ public sealed record PortableStartupOptions(
     bool IsBackgroundCheck,
     string? ExplicitDataDirectory,
     string? RawTargetProfilePath,
-    string? RawTargetUserSid)
+    string? RawTargetUserSid,
+    bool ForceBackgroundCheck = false)
 {
     public const string SmokeTestArgumentName = "--smoke-test";
     public const string BackgroundCheckArgumentName = "--background-check";
+    public const string ForceArgumentName = "--force";
     public const string DataDirectoryArgumentName = "--data-dir";
 
     public static PortableStartupOptions Parse(IReadOnlyList<string> args)
@@ -26,6 +28,7 @@ public sealed record PortableStartupOptions(
 
         bool isSmokeTest = false;
         bool isBackgroundCheck = false;
+        bool forceBackgroundCheck = false;
         string? explicitDataDirectory = null;
 
         for (int index = 0; index < args.Count; index++)
@@ -44,6 +47,10 @@ public sealed record PortableStartupOptions(
             {
                 isBackgroundCheck = true;
             }
+            else if (string.Equals(current, ForceArgumentName, StringComparison.OrdinalIgnoreCase))
+            {
+                forceBackgroundCheck = true;
+            }
             else if (TryExtractDataDirectoryOption(args, ref index, out string? dataDirectoryCandidate))
             {
                 explicitDataDirectory = NormalizeOptionalArgument(dataDirectoryCandidate);
@@ -60,7 +67,8 @@ public sealed record PortableStartupOptions(
             IsBackgroundCheck: isBackgroundCheck,
             ExplicitDataDirectory: explicitDataDirectory,
             RawTargetProfilePath: rawTargetProfilePath,
-            RawTargetUserSid: rawTargetUserSid);
+            RawTargetUserSid: rawTargetUserSid,
+            ForceBackgroundCheck: forceBackgroundCheck);
     }
 
     private static bool TryExtractDataDirectoryOption(
@@ -94,6 +102,7 @@ public sealed record PortableStartupOptions(
     private static bool IsKnownOptionToken(string? candidate) =>
         MatchesOptionToken(candidate, SmokeTestArgumentName)
         || MatchesOptionToken(candidate, BackgroundCheckArgumentName)
+        || MatchesOptionToken(candidate, ForceArgumentName)
         || MatchesOptionToken(candidate, DataDirectoryArgumentName)
         || MatchesOptionToken(candidate, TargetUserProfileResolver.TargetProfileArgumentName)
         || MatchesOptionToken(candidate, TargetUserProfileResolver.TargetSidArgumentName);
@@ -201,6 +210,12 @@ public partial class App : Application
             fileSystem,
             systemEnvironment,
             new WindowsTrayNotificationBoundary());
+        if (options.ForceBackgroundCheck)
+        {
+            healthCheckService.RunForcedReadOnlyCheck(storageManager, language);
+            return;
+        }
+
         healthCheckService.RunReadOnlyCheck(storageManager, language);
     }
 

@@ -19,7 +19,8 @@ public sealed record BackgroundHealthCheckResult(
     bool NotificationDelivered,
     string? NotificationTitle,
     string? NotificationBody,
-    bool ScanTruncated = false);
+    bool ScanTruncated = false,
+    bool SkippedBecauseRecent = false);
 
 public sealed class BackgroundHealthCheckService
 {
@@ -29,6 +30,7 @@ public sealed class BackgroundHealthCheckService
     public const int DefaultMaxVisitedEntriesPerRoot = 10_000;
     public const int DefaultMaxTotalVisitedEntries = 25_000;
     public static readonly TimeSpan DefaultScanTimeBudget = TimeSpan.FromSeconds(5);
+    public static readonly TimeSpan DefaultMinimumCheckInterval = TimeSpan.FromHours(24);
 
     private const int ClockCheckStride = 64;
     private static readonly TimeSpan MinimumPerRootTimeSlice = TimeSpan.FromMilliseconds(350);
@@ -108,22 +110,66 @@ public sealed class BackgroundHealthCheckService
         ArgumentNullException.ThrowIfNull(storageManager);
         cancellationToken.ThrowIfCancellationRequested();
 
+        ReadOnlyCheckExecutionContext context = ResolveCheckContext(storageManager, language, trackedRootsOverride);
+        SnapshotRecord? recentCheck = TryFindRecentBackgroundCheck(
+            context.StorageManager,
+            context.MachineName,
+            context.TargetDrive);
+
+        return recentCheck is not null
+            ? CreateSkippedResult(context.DriveSpace, recentCheck)
+            : ExecuteReadOnlyCheckCore(context, cancellationToken);
+    }
+
+    public BackgroundHealthCheckResult RunForcedReadOnlyCheck(
+        PortableStorageManager storageManager,
+        PortableLanguage language,
+        IReadOnlyList<string>? trackedRootsOverride = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(storageManager);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        ReadOnlyCheckExecutionContext context = ResolveCheckContext(storageManager, language, trackedRootsOverride);
+        return ExecuteReadOnlyCheckCore(context, cancellationToken);
+    }
+
+    private ReadOnlyCheckExecutionContext ResolveCheckContext(
+        PortableStorageManager storageManager,
+        PortableLanguage language,
+        IReadOnlyList<string>? trackedRootsOverride)
+    {
         string targetDrive = PathNormalization.NormalizeDriveRoot(_systemEnvironment.GetSystemDriveRoot());
         DriveSpaceSnapshot driveSpace = _systemEnvironment.GetDriveSpace(targetDrive);
+        string machineName = ResolveMachineName();
+        return new ReadOnlyCheckExecutionContext(
+            storageManager,
+            language,
+            targetDrive,
+            driveSpace,
+            machineName,
+            trackedRootsOverride);
+    }
 
-        IReadOnlyList<string> trackedDirectories = ResolveTrackedDirectories(targetDrive, trackedRootsOverride);
+    private BackgroundHealthCheckResult ExecuteReadOnlyCheckCore(
+        ReadOnlyCheckExecutionContext context,
+        CancellationToken cancellationToken)
+    {
+        IReadOnlyList<string> trackedDirectories = ResolveTrackedDirectories(
+            context.TargetDrive,
+            context.TrackedRootsOverride);
         TrackedMeasurementSummary measurement = MeasureTrackedDirectories(trackedDirectories, cancellationToken);
-        SnapshotPersistenceOutcome persistence = PersistSnapshotSafely(storageManager, targetDrive, measurement);
+        SnapshotPersistenceOutcome persistence = PersistSnapshotSafely(context, measurement);
 
         AlertEvaluation evaluation = EvaluateAlerts(
-            driveSpace,
+            context.DriveSpace,
             measurement.TotalBytes,
             measurement.ScanTruncated,
             persistence.PreviousSnapshot);
-        NotificationDeliveryOutcome delivery = NotifyIfAlerted(evaluation, driveSpace, language);
+        NotificationDeliveryOutcome delivery = NotifyIfAlerted(evaluation, context.DriveSpace, context.Language);
 
         return new BackgroundHealthCheckResult(
-            DriveSpace: driveSpace,
+            DriveSpace: context.DriveSpace,
             SnapshotId: persistence.SnapshotId,
             PreviousSnapshotId: persistence.PreviousSnapshot?.Id,
             TrackedTotalBytes: measurement.TotalBytes,
@@ -134,7 +180,57 @@ public sealed class BackgroundHealthCheckService
             NotificationDelivered: delivery.Delivered,
             NotificationTitle: delivery.Title,
             NotificationBody: delivery.Body,
-            ScanTruncated: measurement.ScanTruncated);
+            ScanTruncated: measurement.ScanTruncated,
+            SkippedBecauseRecent: false);
+    }
+
+    private static BackgroundHealthCheckResult CreateSkippedResult(
+        DriveSpaceSnapshot driveSpace,
+        SnapshotRecord recentCheck) =>
+        new(
+            DriveSpace: driveSpace,
+            SnapshotId: 0,
+            PreviousSnapshotId: recentCheck.Id,
+            TrackedTotalBytes: recentCheck.TotalBytes,
+            DriftGrowthBytes: 0,
+            IsLowFreeSpace: false,
+            IsHighDriftGrowth: false,
+            NotificationTriggered: false,
+            NotificationDelivered: false,
+            NotificationTitle: null,
+            NotificationBody: null,
+            ScanTruncated: false,
+            SkippedBecauseRecent: true);
+
+    private SnapshotRecord? TryFindRecentBackgroundCheck(
+        PortableStorageManager storageManager,
+        string machineName,
+        string targetDrive)
+    {
+        if (!File.Exists(storageManager.SnapshotDatabasePath))
+        {
+            return null;
+        }
+
+        try
+        {
+            SnapshotStore store = new(storageManager.SnapshotDatabasePath);
+            SnapshotRecord? latestCheck = FindLatestBackgroundCheckForScope(store, machineName, targetDrive);
+            if (latestCheck is null)
+            {
+                return null;
+            }
+
+            TimeSpan elapsed = _timeProvider.GetUtcNow() - new DateTimeOffset(latestCheck.CapturedAtUtc, TimeSpan.Zero);
+            return elapsed >= TimeSpan.Zero && elapsed < DefaultMinimumCheckInterval
+                ? latestCheck
+                : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SqliteException or FormatException)
+        {
+            // Unreadable or locked snapshot storage degrades gracefully to a normal check.
+            return null;
+        }
     }
 
     private static void ValidateScanBudgets(
@@ -451,20 +547,18 @@ public sealed class BackgroundHealthCheckService
     }
 
     private SnapshotPersistenceOutcome PersistSnapshotSafely(
-        PortableStorageManager storageManager,
-        string targetDrive,
+        ReadOnlyCheckExecutionContext context,
         TrackedMeasurementSummary measurement)
     {
-        string machineName = ResolveMachineName();
-        SnapshotMetadata metadata = BuildSnapshotMetadata(machineName, targetDrive, measurement);
+        SnapshotMetadata metadata = BuildSnapshotMetadata(context.MachineName, context.TargetDrive, measurement);
 
         long snapshotId = 0;
         SnapshotRecord? previousSnapshot = null;
 
         try
         {
-            SnapshotStore store = new(storageManager.SnapshotDatabasePath);
-            previousSnapshot = FindLatestSnapshotForScope(store, machineName, targetDrive);
+            SnapshotStore store = new(context.StorageManager.SnapshotDatabasePath);
+            previousSnapshot = FindLatestSnapshotForScope(store, context.MachineName, context.TargetDrive);
             snapshotId = store.SaveSnapshot(metadata, measurement.FolderEntries);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SqliteException)
@@ -502,8 +596,7 @@ public sealed class BackgroundHealthCheckService
         foreach (SnapshotRecord snapshot in store.ListSnapshotsDescending())
         {
             if (string.Equals(snapshot.Source, SnapshotSource, StringComparison.OrdinalIgnoreCase)
-                && string.Equals(snapshot.MachineName, machineName, StringComparison.OrdinalIgnoreCase)
-                && string.Equals(snapshot.RootPath, targetDrive, StringComparison.OrdinalIgnoreCase))
+                && MatchesSnapshotScope(snapshot, machineName, targetDrive))
             {
                 return snapshot;
             }
@@ -511,6 +604,34 @@ public sealed class BackgroundHealthCheckService
 
         return null;
     }
+
+    private static SnapshotRecord? FindLatestBackgroundCheckForScope(
+        SnapshotStore store,
+        string machineName,
+        string targetDrive)
+    {
+        foreach (SnapshotRecord snapshot in store.ListSnapshotsDescending())
+        {
+            if (IsBackgroundCheckSource(snapshot.Source)
+                && MatchesSnapshotScope(snapshot, machineName, targetDrive))
+            {
+                return snapshot;
+            }
+        }
+
+        return null;
+    }
+
+    private static bool IsBackgroundCheckSource(string source) =>
+        string.Equals(source, SnapshotSource, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(source, PartialSnapshotSource, StringComparison.OrdinalIgnoreCase);
+
+    private static bool MatchesSnapshotScope(
+        SnapshotRecord snapshot,
+        string machineName,
+        string targetDrive) =>
+        string.Equals(snapshot.MachineName, machineName, StringComparison.OrdinalIgnoreCase)
+        && string.Equals(snapshot.RootPath, targetDrive, StringComparison.OrdinalIgnoreCase);
 
     private AlertEvaluation EvaluateAlerts(
         DriveSpaceSnapshot driveSpace,
@@ -665,6 +786,14 @@ public sealed class BackgroundHealthCheckService
         FileAttributeFlags.IsDirectory(rawAttributes)
         && !FileAttributeFlags.IsReparsePoint(rawAttributes)
         && !FileAttributeFlags.IsCloudPlaceholder(rawAttributes);
+
+    private sealed record ReadOnlyCheckExecutionContext(
+        PortableStorageManager StorageManager,
+        PortableLanguage Language,
+        string TargetDrive,
+        DriveSpaceSnapshot DriveSpace,
+        string MachineName,
+        IReadOnlyList<string>? TrackedRootsOverride);
 
     private sealed record DirectoryMeasurement(
         int VisitedEntries,

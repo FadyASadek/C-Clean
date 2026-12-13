@@ -200,11 +200,12 @@ public sealed class DualModeAndBackgroundCheckTests
         PortableStorageManager storage = CreateInstalledSandboxStorage(sandbox, $"drift-growth-{language}");
         SpyNotificationBoundary spy = new(returnValue: true);
 
+        AdjustableTimeProvider clock = new(FixedNowUtc);
         BackgroundHealthCheckService service = new(
             new WindowsFileSystemBoundary(),
             environment,
             spy,
-            new FixedTimeProvider(FixedNowUtc),
+            clock,
             driftGrowthAlertBytes: FastDriftThresholdBytes);
 
         BackgroundHealthCheckResult run1 = service.RunReadOnlyCheck(storage, language);
@@ -228,6 +229,7 @@ public sealed class DualModeAndBackgroundCheckTests
             seed: 73,
             seededFiles);
 
+        clock.Advance(TimeSpan.FromHours(25));
         BackgroundHealthCheckResult run2 = service.RunReadOnlyCheck(storage, language);
 
         string expectedTitle = LocalizationCatalog.Get(language, PortableTextKeys.NotifyDriftGrowthTitle);
@@ -281,11 +283,12 @@ public sealed class DualModeAndBackgroundCheckTests
         PortableStorageManager storage = CreateInstalledSandboxStorage(sandbox, $"combined-{language}");
         SpyNotificationBoundary spy = new(returnValue: true);
 
+        AdjustableTimeProvider clock = new(FixedNowUtc);
         BackgroundHealthCheckService service = new(
             new WindowsFileSystemBoundary(),
             environment,
             spy,
-            new FixedTimeProvider(FixedNowUtc),
+            clock,
             driftGrowthAlertBytes: FastDriftThresholdBytes);
 
         BackgroundHealthCheckResult run1 = service.RunReadOnlyCheck(storage, language);
@@ -300,6 +303,7 @@ public sealed class DualModeAndBackgroundCheckTests
             seed: 83,
             seededFiles);
 
+        clock.Advance(TimeSpan.FromHours(25));
         BackgroundHealthCheckResult run2 = service.RunReadOnlyCheck(storage, language);
 
         string expectedTitle = LocalizationCatalog.Get(language, PortableTextKeys.NotifyLowSpaceTitle);
@@ -346,11 +350,12 @@ public sealed class DualModeAndBackgroundCheckTests
         PortableStorageManager storage = CreateInstalledSandboxStorage(sandbox, "healthy-drive");
         SpyNotificationBoundary spy = new(returnValue: true);
 
+        AdjustableTimeProvider clock = new(FixedNowUtc);
         BackgroundHealthCheckService service = new(
             new WindowsFileSystemBoundary(),
             environment,
             spy,
-            new FixedTimeProvider(FixedNowUtc),
+            clock,
             driftGrowthAlertBytes: FastDriftThresholdBytes);
 
         BackgroundHealthCheckResult run1 = service.RunReadOnlyCheck(storage, PortableLanguage.English);
@@ -362,6 +367,7 @@ public sealed class DualModeAndBackgroundCheckTests
             seed: 19,
             seededFiles);
 
+        clock.Advance(TimeSpan.FromHours(25));
         BackgroundHealthCheckResult run2 = service.RunReadOnlyCheck(storage, PortableLanguage.English);
 
         Assert.True(run1.SnapshotId > 0);
@@ -568,7 +574,7 @@ public sealed class DualModeAndBackgroundCheckTests
             fileSystem,
             environment,
             spy,
-            new FixedTimeProvider(FixedNowUtc.AddHours(1)),
+            new FixedTimeProvider(FixedNowUtc.AddHours(25)),
             driftGrowthAlertBytes: FastDriftThresholdBytes,
             maxVisitedEntriesPerRoot: 4,
             maxTotalVisitedEntries: 4);
@@ -590,7 +596,7 @@ public sealed class DualModeAndBackgroundCheckTests
         Assert.Equal("background-check-partial", partialSnapshot.Source);
 
         environment.DriveSpace = new DriveSpaceSnapshot(sandbox.DriveRoot, FiveHundredGiB, LowFreeSpaceBytes);
-        SteppingTimeProvider advancingClock = new(FixedNowUtc.AddHours(2), TimeSpan.FromSeconds(2));
+        SteppingTimeProvider advancingClock = new(FixedNowUtc.AddHours(50), TimeSpan.FromSeconds(2));
         BackgroundHealthCheckService tightTimeBudgetService = new(
             fileSystem,
             environment,
@@ -610,6 +616,249 @@ public sealed class DualModeAndBackgroundCheckTests
         Assert.True(truncatedLowSpace.NotificationDelivered);
         Assert.Single(spy.ReceivedMessages);
         AssertAllFilesUnchanged(seededFiles);
+    }
+
+    [Fact]
+    public void BackgroundHealthCheckService_RecentCheckWithin24Hours_SkipsScanAndNotificationUntilElapsedOrForced()
+    {
+        using IsolatedSandbox sandbox = new();
+        Dictionary<string, byte[]> seededFiles = new(StringComparer.OrdinalIgnoreCase);
+
+        SeedDeterministicFile(
+            sandbox,
+            Path.Combine(sandbox.TempPath, "cadence-baseline.tmp"),
+            byteCount: BaselineFileBytes,
+            seed: 31,
+            seededFiles);
+
+        StubSystemEnvironmentBoundary environment = CreateSandboxEnvironment(
+            sandbox,
+            FiveHundredGiB,
+            HealthyFreeSpaceBytes);
+        PortableStorageManager storage = CreateInstalledSandboxStorage(sandbox, "cadence-throttle");
+        SpyNotificationBoundary spy = new(returnValue: true);
+        CountingFileSystemBoundary countingFileSystem = new(new WindowsFileSystemBoundary());
+        AdjustableTimeProvider clock = new(FixedNowUtc);
+
+        BackgroundHealthCheckService service = new(
+            countingFileSystem,
+            environment,
+            spy,
+            clock,
+            driftGrowthAlertBytes: FastDriftThresholdBytes);
+
+        BackgroundHealthCheckResult run1 = service.RunReadOnlyCheck(storage, PortableLanguage.English);
+        Assert.False(run1.SkippedBecauseRecent);
+        Assert.True(run1.SnapshotId > 0);
+        Assert.Equal(BaselineFileBytes, run1.TrackedTotalBytes);
+        int enumerationsAfterRun1 = countingFileSystem.EnumerationCallCount;
+        Assert.True(enumerationsAfterRun1 > 0);
+
+        environment.DriveSpace = new DriveSpaceSnapshot(sandbox.DriveRoot, FiveHundredGiB, LowFreeSpaceBytes);
+        SeedDeterministicFile(
+            sandbox,
+            Path.Combine(sandbox.TempPath, "cadence-growth.tmp"),
+            byteCount: LargeGrowthFileBytes,
+            seed: 67,
+            seededFiles);
+
+        clock.Advance(TimeSpan.FromHours(23) + TimeSpan.FromMinutes(59));
+        BackgroundHealthCheckResult skippedRun = service.RunReadOnlyCheck(storage, PortableLanguage.English);
+
+        Assert.True(skippedRun.SkippedBecauseRecent);
+        Assert.Equal(0L, skippedRun.SnapshotId);
+        Assert.Equal(run1.SnapshotId, skippedRun.PreviousSnapshotId);
+        Assert.Equal(run1.TrackedTotalBytes, skippedRun.TrackedTotalBytes);
+        Assert.Equal(0L, skippedRun.DriftGrowthBytes);
+        Assert.False(skippedRun.IsLowFreeSpace);
+        Assert.False(skippedRun.IsHighDriftGrowth);
+        Assert.False(skippedRun.NotificationTriggered);
+        Assert.False(skippedRun.NotificationDelivered);
+        Assert.Null(skippedRun.NotificationTitle);
+        Assert.Null(skippedRun.NotificationBody);
+        Assert.False(skippedRun.ScanTruncated);
+        Assert.Equal(enumerationsAfterRun1, countingFileSystem.EnumerationCallCount);
+        Assert.Equal(0, spy.CallCount);
+
+        SnapshotStore store = new(storage.SnapshotDatabasePath);
+        Assert.Single(store.ListSnapshotsDescending());
+
+        BackgroundHealthCheckResult forcedRun = service.RunForcedReadOnlyCheck(storage, PortableLanguage.English);
+
+        Assert.False(forcedRun.SkippedBecauseRecent);
+        Assert.True(forcedRun.SnapshotId > run1.SnapshotId);
+        Assert.Equal(run1.SnapshotId, forcedRun.PreviousSnapshotId);
+        Assert.Equal(BaselineFileBytes + LargeGrowthFileBytes, forcedRun.TrackedTotalBytes);
+        Assert.Equal(LargeGrowthFileBytes, forcedRun.DriftGrowthBytes);
+        Assert.True(forcedRun.IsLowFreeSpace);
+        Assert.True(forcedRun.IsHighDriftGrowth);
+        Assert.True(forcedRun.NotificationTriggered);
+        Assert.True(forcedRun.NotificationDelivered);
+        Assert.Equal(1, spy.CallCount);
+        Assert.True(countingFileSystem.EnumerationCallCount > enumerationsAfterRun1);
+        Assert.Equal(2, store.ListSnapshotsDescending().Count);
+
+        environment.DriveSpace = new DriveSpaceSnapshot(sandbox.DriveRoot, FiveHundredGiB, HealthyFreeSpaceBytes);
+        clock.Advance(BackgroundHealthCheckService.DefaultMinimumCheckInterval);
+        BackgroundHealthCheckResult exactBoundaryRun = service.RunReadOnlyCheck(storage, PortableLanguage.English);
+
+        Assert.False(exactBoundaryRun.SkippedBecauseRecent);
+        Assert.True(exactBoundaryRun.SnapshotId > forcedRun.SnapshotId);
+        Assert.Equal(forcedRun.SnapshotId, exactBoundaryRun.PreviousSnapshotId);
+        Assert.False(exactBoundaryRun.NotificationTriggered);
+        Assert.Equal(3, store.ListSnapshotsDescending().Count);
+
+        AssertAllFilesUnchanged(seededFiles);
+    }
+
+    [Fact]
+    public void BackgroundHealthCheckService_ClockRollbackBeforeLastSnapshot_DoesNotThrottle()
+    {
+        using IsolatedSandbox sandbox = new();
+        Dictionary<string, byte[]> seededFiles = new(StringComparer.OrdinalIgnoreCase);
+
+        SeedDeterministicFile(
+            sandbox,
+            Path.Combine(sandbox.TempPath, "clock-rollback.tmp"),
+            byteCount: BaselineFileBytes,
+            seed: 43,
+            seededFiles);
+
+        StubSystemEnvironmentBoundary environment = CreateSandboxEnvironment(
+            sandbox,
+            FiveHundredGiB,
+            HealthyFreeSpaceBytes);
+        PortableStorageManager storage = CreateInstalledSandboxStorage(sandbox, "clock-rollback");
+        SpyNotificationBoundary spy = new(returnValue: true);
+        AdjustableTimeProvider clock = new(FixedNowUtc);
+
+        BackgroundHealthCheckService service = new(
+            new WindowsFileSystemBoundary(),
+            environment,
+            spy,
+            clock);
+
+        BackgroundHealthCheckResult run1 = service.RunReadOnlyCheck(storage, PortableLanguage.English);
+        Assert.False(run1.SkippedBecauseRecent);
+        Assert.True(run1.SnapshotId > 0);
+
+        clock.Advance(TimeSpan.FromMinutes(-10));
+        BackgroundHealthCheckResult run2 = service.RunReadOnlyCheck(storage, PortableLanguage.English);
+
+        Assert.False(run2.SkippedBecauseRecent);
+        Assert.True(run2.SnapshotId > run1.SnapshotId);
+        Assert.Equal(run1.SnapshotId, run2.PreviousSnapshotId);
+
+        SnapshotStore store = new(storage.SnapshotDatabasePath);
+        Assert.Equal(2, store.ListSnapshotsDescending().Count);
+        AssertAllFilesUnchanged(seededFiles);
+    }
+
+    [Fact]
+    public void BackgroundHealthCheckService_RecentPartialCheckWithin24Hours_ThrottlesUntil24HoursOrForced()
+    {
+        using IsolatedSandbox sandbox = new();
+        Dictionary<string, byte[]> seededFiles = new(StringComparer.OrdinalIgnoreCase);
+
+        for (int index = 0; index < 6; index++)
+        {
+            SeedDeterministicFile(
+                sandbox,
+                Path.Combine(sandbox.TempPath, $"partial-{index}.tmp"),
+                byteCount: 8 * 1024,
+                seed: (byte)(70 + index),
+                seededFiles);
+        }
+
+        StubSystemEnvironmentBoundary environment = CreateSandboxEnvironment(
+            sandbox,
+            FiveHundredGiB,
+            HealthyFreeSpaceBytes);
+        PortableStorageManager storage = CreateInstalledSandboxStorage(sandbox, "partial-throttle");
+        SpyNotificationBoundary spy = new(returnValue: true);
+        AdjustableTimeProvider clock = new(FixedNowUtc);
+
+        BackgroundHealthCheckService service = new(
+            new WindowsFileSystemBoundary(),
+            environment,
+            spy,
+            clock,
+            maxVisitedEntriesPerRoot: 2,
+            maxTotalVisitedEntries: 2);
+
+        BackgroundHealthCheckResult partialRun = service.RunReadOnlyCheck(storage, PortableLanguage.English);
+        Assert.False(partialRun.SkippedBecauseRecent);
+        Assert.True(partialRun.ScanTruncated);
+        Assert.True(partialRun.SnapshotId > 0);
+
+        SnapshotStore store = new(storage.SnapshotDatabasePath);
+        SnapshotRecord? savedPartial = store.GetSnapshotById(partialRun.SnapshotId);
+        Assert.NotNull(savedPartial);
+        Assert.Equal("background-check-partial", savedPartial.Source);
+
+        clock.Advance(TimeSpan.FromHours(12));
+        BackgroundHealthCheckResult throttledRun = service.RunReadOnlyCheck(storage, PortableLanguage.English);
+        Assert.True(throttledRun.SkippedBecauseRecent);
+        Assert.Equal(0L, throttledRun.SnapshotId);
+        Assert.Equal(partialRun.SnapshotId, throttledRun.PreviousSnapshotId);
+        Assert.Single(store.ListSnapshotsDescending());
+
+        BackgroundHealthCheckResult forcedRun = service.RunForcedReadOnlyCheck(storage, PortableLanguage.English);
+        Assert.False(forcedRun.SkippedBecauseRecent);
+        Assert.True(forcedRun.SnapshotId > partialRun.SnapshotId);
+        Assert.Equal(2, store.ListSnapshotsDescending().Count);
+
+        clock.Advance(BackgroundHealthCheckService.DefaultMinimumCheckInterval);
+        BackgroundHealthCheckResult elapsedRun = service.RunReadOnlyCheck(storage, PortableLanguage.English);
+        Assert.False(elapsedRun.SkippedBecauseRecent);
+        Assert.True(elapsedRun.SnapshotId > forcedRun.SnapshotId);
+        Assert.Equal(3, store.ListSnapshotsDescending().Count);
+
+        AssertAllFilesUnchanged(seededFiles);
+    }
+
+    private sealed class AdjustableTimeProvider(DateTimeOffset startUtc) : TimeProvider
+    {
+        private DateTimeOffset _currentUtc = startUtc.ToUniversalTime();
+
+        public void Advance(TimeSpan delta) => _currentUtc += delta;
+
+        public override DateTimeOffset GetUtcNow() => _currentUtc;
+    }
+
+    private sealed class CountingFileSystemBoundary(IFileSystemBoundary inner) : IFileSystemBoundary
+    {
+        public int EnumerationCallCount { get; private set; }
+
+        public bool TryGetRawAttributes(string path, out int rawAttributes) =>
+            inner.TryGetRawAttributes(path, out rawAttributes);
+
+        public bool TryResolveFinalPath(string path, out string finalPath, out int win32Error) =>
+            inner.TryResolveFinalPath(path, out finalPath, out win32Error);
+
+        public string NormalizeLongPath(string path) => inner.NormalizeLongPath(path);
+
+        public IEnumerable<DirectoryEntrySnapshot> EnumerateEntriesSkippingReparse(string directoryPath)
+        {
+            EnumerationCallCount++;
+            return inner.EnumerateEntriesSkippingReparse(directoryPath);
+        }
+
+        public IEnumerable<DirectoryEntrySnapshot> EnumerateAllEntriesForAudit(string directoryPath) =>
+            inner.EnumerateAllEntriesForAudit(directoryPath);
+
+        public bool TryGetFileMetadata(string path, out long sizeBytes, out DateTime lastWriteTimeUtc) =>
+            inner.TryGetFileMetadata(path, out sizeBytes, out lastWriteTimeUtc);
+
+        public bool TryGetDirectoryWriteTimeUtc(string path, out DateTime lastWriteTimeUtc) =>
+            inner.TryGetDirectoryWriteTimeUtc(path, out lastWriteTimeUtc);
+
+        public bool TryReadTextFile(string path, out string content) =>
+            inner.TryReadTextFile(path, out content);
+
+        public void DeleteFile(string path) => inner.DeleteFile(path);
+
+        public void DeleteEmptyDirectory(string path) => inner.DeleteEmptyDirectory(path);
     }
 
     private sealed class SteppingTimeProvider : TimeProvider
