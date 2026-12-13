@@ -32,6 +32,31 @@ public interface IElevationLauncher
 public sealed class WindowsElevationLauncher : IElevationLauncher
 {
     private const int ErrorCancelled = 1223;
+    private static readonly char[] ForbiddenArgumentCharacters = ['"', '\r', '\n', '\0'];
+
+    public static string BuildElevationArguments(string? userProfilePath, string? userSid)
+    {
+        if (string.IsNullOrWhiteSpace(userProfilePath)
+            || userProfilePath.IndexOfAny(ForbiddenArgumentCharacters) >= 0)
+        {
+            return string.Empty;
+        }
+
+        string trimmedPath = userProfilePath.Trim().TrimEnd('\\');
+        if (string.IsNullOrEmpty(trimmedPath))
+        {
+            return string.Empty;
+        }
+
+        string profileArg = $"{TargetUserProfileResolver.TargetProfileArgumentName} \"{trimmedPath}\"";
+        if (!TargetUserProfileResolver.IsValidUserSid(userSid))
+        {
+            return profileArg;
+        }
+
+        string normalizedSid = userSid.Trim().ToUpperInvariant();
+        return $"{profileArg} {TargetUserProfileResolver.TargetSidArgumentName} \"{normalizedSid}\"";
+    }
 
     public bool TryRestartElevated()
     {
@@ -41,12 +66,21 @@ public sealed class WindowsElevationLauncher : IElevationLauncher
             return false;
         }
 
+        string elevationArguments = BuildElevationArguments(
+            Environment.GetEnvironmentVariable("USERPROFILE"),
+            RecycleBinAgedService.TryGetCurrentUserSid());
+
         ProcessStartInfo startInfo = new()
         {
             FileName = executablePath,
             UseShellExecute = true,
             Verb = "runas"
         };
+
+        if (!string.IsNullOrEmpty(elevationArguments))
+        {
+            startInfo.Arguments = elevationArguments;
+        }
 
         try
         {
@@ -230,14 +264,18 @@ public sealed class MainViewModel : INotifyPropertyChanged
         ? Loc[PortableTextKeys.ModeAdminBadge]
         : Loc[PortableTextKeys.ModeStandardBadge];
 
+    public bool IsInstalledDesktopMode => _storageManager.IsInstalledDesktopMode;
+
     public bool IsReadOnlyUsbFallback =>
         _storageManager.IsReadOnlyFallback
         || _engine.IsReadOnlyUsbFallback
         || (_lastCleanResult?.IsReadOnlyFallback ?? false);
 
-    public string UsbStorageBadgeText => IsReadOnlyUsbFallback
-        ? Loc[PortableTextKeys.UsbDataReadOnlyBadge]
-        : Loc[PortableTextKeys.UsbDataWritableBadge];
+    public string UsbStorageBadgeText => IsInstalledDesktopMode
+        ? Loc[PortableTextKeys.ModeInstalledDesktopBadge]
+        : IsReadOnlyUsbFallback
+            ? Loc[PortableTextKeys.UsbDataReadOnlyBadge]
+            : Loc[PortableTextKeys.UsbDataWritableBadge];
 
     public PortableWorkflowStep CurrentStep => _currentStep;
 

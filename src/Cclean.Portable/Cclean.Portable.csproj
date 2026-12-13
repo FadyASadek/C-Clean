@@ -6,6 +6,15 @@
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <AssemblyName>C-Clean-Portable</AssemblyName>
     <RootNamespace>Cclean.Portable</RootNamespace>
+    <Version>4.1.0</Version>
+    <AssemblyVersion>4.1.0.0</AssemblyVersion>
+    <FileVersion>4.1.0.0</FileVersion>
+    <InformationalVersion>4.1.0</InformationalVersion>
+    <Product>C-Clean Portable</Product>
+    <Company>Fady Ashraf</Company>
+    <Authors>Fady Ashraf</Authors>
+    <Description>Portable Zero-Footprint Windows Disk Cleaner and Space Inspector</Description>
+    <Copyright>Copyright (c) 2026 Fady Ashraf</Copyright>
     <ApplicationIcon>Assets\cclean.ico</ApplicationIcon>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
