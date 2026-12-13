@@ -52,7 +52,7 @@
                            FontWeight="Bold"
                            Foreground="{StaticResource TextPrimaryBrush}" />
                 <TextBlock x:Name="HeaderSubtitleText"
-                           Text="Per-User Setup • v4.1.0"
+                           Text="Per-User Setup • v4.1.1"
                            FontSize="12.5"
                            Foreground="{StaticResource TextSecondaryBrush}"
                            Margin="0,2,0,0" />

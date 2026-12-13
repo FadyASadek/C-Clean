@@ -10,6 +10,13 @@ using Microsoft.Win32;
 
 namespace Cclean.Installer;
 
+public static class AutoTrackingModes
+{
+    public const string None = "None";
+    public const string HkcuRun = "HkcuRun";
+    public const string HkcuRunAndScheduledTask = "HkcuRun+ScheduledTask";
+}
+
 public sealed record UninstallRegistrationInfo(
     string AppKeyName,
     string DisplayName,
@@ -21,7 +28,8 @@ public sealed record UninstallRegistrationInfo(
     string QuietUninstallString,
     int EstimatedSizeKilobytes,
     int NoModify = 1,
-    int NoRepair = 1);
+    int NoRepair = 1,
+    string AutoTrackingMode = AutoTrackingModes.None);
 
 public interface IUninstallRegistryBoundary
 {
@@ -41,6 +49,13 @@ public interface IShortcutBoundary
     void DeleteShortcut(string shortcutPath);
 }
 
+public interface IUserRunRegistryBoundary
+{
+    void RegisterRunCommand(string valueName, string commandLine);
+    void RemoveRunCommand(string valueName);
+    bool IsRunCommandRegistered(string valueName);
+}
+
 public interface IScheduledTaskBoundary
 {
     void RegisterTask(string taskName, string taskXmlContent);
@@ -52,6 +67,13 @@ public interface IPayloadProvider
 {
     Task ExtractAppExecutableAsync(string destinationExePath, CancellationToken cancellationToken);
 }
+
+public sealed record InstallerBoundaries(
+    IPayloadProvider PayloadProvider,
+    IUninstallRegistryBoundary RegistryBoundary,
+    IShortcutBoundary ShortcutBoundary,
+    IUserRunRegistryBoundary UserRunRegistryBoundary,
+    IScheduledTaskBoundary ScheduledTaskBoundary);
 
 public sealed record InstallerOptions
 {
@@ -78,7 +100,9 @@ public sealed record InstallOperationResult(
     bool ScheduledTaskRegistered,
     bool DataPurged,
     string SummaryMessage,
-    string? ErrorMessage = null);
+    string? ErrorMessage = null,
+    bool AutoStartRunRegistered = false,
+    string AutoTrackingMode = AutoTrackingModes.None);
 
 public static class InstallerPaths
 {
@@ -155,6 +179,40 @@ public sealed class WindowsUninstallRegistryBoundary : IUninstallRegistryBoundar
         appKey.SetValue("EstimatedSize", Math.Max(1, registration.EstimatedSizeKilobytes), RegistryValueKind.DWord);
         appKey.SetValue("NoModify", registration.NoModify, RegistryValueKind.DWord);
         appKey.SetValue("NoRepair", registration.NoRepair, RegistryValueKind.DWord);
+        appKey.SetValue("AutoTrackingMode", registration.AutoTrackingMode, RegistryValueKind.String);
+    }
+}
+
+public sealed class WindowsUserRunRegistryBoundary : IUserRunRegistryBoundary
+{
+    private const string RunRegistryPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
+
+    public void RegisterRunCommand(string valueName, string commandLine)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(valueName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(commandLine);
+
+        using RegistryKey runKey = Registry.CurrentUser.CreateSubKey(RunRegistryPath, writable: true)
+            ?? throw new InvalidOperationException($"Unable to open registry key 'HKCU\\{RunRegistryPath}'.");
+
+        runKey.SetValue(valueName, commandLine, RegistryValueKind.String);
+    }
+
+    public void RemoveRunCommand(string valueName)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(valueName);
+
+        using RegistryKey? runKey = Registry.CurrentUser.OpenSubKey(RunRegistryPath, writable: true);
+        runKey?.DeleteValue(valueName, throwOnMissingValue: false);
+    }
+
+    public bool IsRunCommandRegistered(string valueName)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(valueName);
+
+        using RegistryKey? runKey = Registry.CurrentUser.OpenSubKey(RunRegistryPath, writable: false);
+        return runKey?.GetValue(valueName) is string registeredCommand
+            && !string.IsNullOrWhiteSpace(registeredCommand);
     }
 }
 
@@ -401,10 +459,12 @@ public sealed class InstallerEngine
 {
     public const string AppDisplayName = "C-Clean";
     public const string AppDescription = "C-Clean - Smart Safe Windows Disk Cleaner & Space Inspector";
-    public const string AppVersion = "4.1.0";
+    public const string AppVersion = "4.1.1";
     public const string AppPublisher = "Fady Ashraf";
     public const string UninstallRegistryKeyName = "CClean";
     public const string ScheduledTaskName = "CClean-AutoHealthCheck";
+    public const string AutoStartRunValueName = "CClean-AutoHealthCheck";
+    public const string AutoStartRunArgument = "--background-check";
     public const string InstalledAppExecutableName = "CClean.exe";
     public const string UninstallerExecutableName = "Uninstall-CClean.exe";
     public const string EmbeddedPayloadResourceName = EmbeddedPayloadProvider.EmbeddedPayloadResourceName;
@@ -428,26 +488,48 @@ public sealed class InstallerEngine
     private readonly IPayloadProvider _payloadProvider;
     private readonly IUninstallRegistryBoundary _registryBoundary;
     private readonly IShortcutBoundary _shortcutBoundary;
+    private readonly IUserRunRegistryBoundary _userRunRegistryBoundary;
     private readonly IScheduledTaskBoundary _scheduledTaskBoundary;
 
-    public InstallerEngine(
-        IPayloadProvider payloadProvider,
-        IUninstallRegistryBoundary registryBoundary,
-        IShortcutBoundary shortcutBoundary,
-        IScheduledTaskBoundary scheduledTaskBoundary)
+    public InstallerEngine(InstallerBoundaries boundaries)
     {
-        _payloadProvider = payloadProvider ?? throw new ArgumentNullException(nameof(payloadProvider));
-        _registryBoundary = registryBoundary ?? throw new ArgumentNullException(nameof(registryBoundary));
-        _shortcutBoundary = shortcutBoundary ?? throw new ArgumentNullException(nameof(shortcutBoundary));
-        _scheduledTaskBoundary = scheduledTaskBoundary ?? throw new ArgumentNullException(nameof(scheduledTaskBoundary));
+        ArgumentNullException.ThrowIfNull(boundaries);
+        _payloadProvider = boundaries.PayloadProvider
+            ?? throw new ArgumentNullException(nameof(boundaries), "PayloadProvider must not be null.");
+        _registryBoundary = boundaries.RegistryBoundary
+            ?? throw new ArgumentNullException(nameof(boundaries), "RegistryBoundary must not be null.");
+        _shortcutBoundary = boundaries.ShortcutBoundary
+            ?? throw new ArgumentNullException(nameof(boundaries), "ShortcutBoundary must not be null.");
+        _userRunRegistryBoundary = boundaries.UserRunRegistryBoundary
+            ?? throw new ArgumentNullException(nameof(boundaries), "UserRunRegistryBoundary must not be null.");
+        _scheduledTaskBoundary = boundaries.ScheduledTaskBoundary
+            ?? throw new ArgumentNullException(nameof(boundaries), "ScheduledTaskBoundary must not be null.");
     }
 
     public static InstallerEngine CreateDefault(string? fallbackPayloadPath = null) =>
-        new(
+        new(new InstallerBoundaries(
             new EmbeddedPayloadProvider(fallbackPayloadPath),
             new WindowsUninstallRegistryBoundary(),
             new NativeShortcutCreator(),
-            new WindowsScheduledTaskBoundary());
+            new WindowsUserRunRegistryBoundary(),
+            new WindowsScheduledTaskBoundary()));
+
+    public static string BuildAutoStartRunCommand(string installedExePath)
+    {
+        if (string.IsNullOrWhiteSpace(installedExePath))
+        {
+            throw new ArgumentException("Installed executable path cannot be null or whitespace.", nameof(installedExePath));
+        }
+
+        if (installedExePath.IndexOfAny(['"', '\r', '\n', '\0']) >= 0)
+        {
+            throw new ArgumentException(
+                "Installed executable path cannot contain quotes or control characters.",
+                nameof(installedExePath));
+        }
+
+        return $"\"{installedExePath}\" {AutoStartRunArgument}";
+    }
 
     public static string BuildScheduledTaskXml(string installedExePath)
     {
@@ -543,9 +625,9 @@ public sealed class InstallerEngine
         cancellationToken.ThrowIfCancellationRequested();
         bool shortcutsCreated = CreateConfiguredShortcuts(options, rollback);
         cancellationToken.ThrowIfCancellationRequested();
-        bool registryRegistered = RegisterUninstallEntryIfEnabled(options, rollback);
+        AutoTrackingOutcome autoTracking = RegisterAutoTrackingIfEnabled(options, rollback);
         cancellationToken.ThrowIfCancellationRequested();
-        bool scheduledTaskRegistered = RegisterScheduledTaskIfEnabled(options, rollback);
+        bool registryRegistered = RegisterUninstallEntryIfEnabled(options, rollback, autoTracking.Mode);
 
         DeleteFileIfExists(Path.Combine(rollback.InstallDirectory, PortableMarkerFileName));
 
@@ -556,9 +638,12 @@ public sealed class InstallerEngine
             DataDirectory: rollback.DataDirectory,
             ShortcutsCreated: shortcutsCreated,
             RegistryRegistered: registryRegistered,
-            ScheduledTaskRegistered: scheduledTaskRegistered,
+            ScheduledTaskRegistered: autoTracking.ScheduledTaskRegistered,
             DataPurged: false,
-            SummaryMessage: $"C-Clean installed to {rollback.InstallDirectory}.");
+            SummaryMessage: $"C-Clean installed to {rollback.InstallDirectory}.",
+            ErrorMessage: null,
+            AutoStartRunRegistered: autoTracking.AutoStartRunRegistered,
+            AutoTrackingMode: autoTracking.Mode);
     }
 
     private static void CreateTargetDirectories(InstallRollbackState rollback)
@@ -604,7 +689,8 @@ public sealed class InstallerEngine
     {
         if (!options.SkipScheduledTask)
         {
-            _scheduledTaskBoundary.UnregisterTask(ScheduledTaskName);
+            _userRunRegistryBoundary.RemoveRunCommand(AutoStartRunValueName);
+            TryUnregisterBestEffortScheduledTask();
         }
 
         if (!options.SkipShortcuts)
@@ -616,6 +702,19 @@ public sealed class InstallerEngine
         if (!options.SkipRegistry)
         {
             _registryBoundary.RemovePerUserUninstall(UninstallRegistryKeyName);
+        }
+    }
+
+    private void TryUnregisterBestEffortScheduledTask()
+    {
+        try
+        {
+            _scheduledTaskBoundary.UnregisterTask(ScheduledTaskName);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or UnauthorizedAccessException or Win32Exception or IOException)
+        {
+            // Standard user accounts may get Access Denied from schtasks.exe; never fail uninstall over the optional task.
+            Trace.TraceWarning($"Optional periodic scheduled task removal skipped: {ex.Message}");
         }
     }
 
@@ -665,7 +764,10 @@ public sealed class InstallerEngine
         return true;
     }
 
-    private bool RegisterUninstallEntryIfEnabled(InstallerOptions options, InstallRollbackState rollback)
+    private bool RegisterUninstallEntryIfEnabled(
+        InstallerOptions options,
+        InstallRollbackState rollback,
+        string autoTrackingMode)
     {
         if (options.SkipRegistry)
         {
@@ -685,36 +787,65 @@ public sealed class InstallerEngine
             DisplayIcon: $"{rollback.InstalledExePath},0",
             UninstallString: $"\"{rollback.UninstallerExePath}\" --uninstall",
             QuietUninstallString: $"\"{rollback.UninstallerExePath}\" --uninstall --silent",
-            EstimatedSizeKilobytes: estimatedKilobytes);
+            EstimatedSizeKilobytes: estimatedKilobytes,
+            AutoTrackingMode: autoTrackingMode);
 
         _registryBoundary.RegisterPerUserUninstall(registration);
         rollback.RegistryRegistered = true;
         return true;
     }
 
-    private bool RegisterScheduledTaskIfEnabled(InstallerOptions options, InstallRollbackState rollback)
+    private AutoTrackingOutcome RegisterAutoTrackingIfEnabled(InstallerOptions options, InstallRollbackState rollback)
     {
         if (!options.RegisterScheduledTask || options.SkipScheduledTask)
         {
-            return false;
+            return new AutoTrackingOutcome(false, false, AutoTrackingModes.None);
         }
 
-        string taskXml = BuildScheduledTaskXml(rollback.InstalledExePath);
-        _scheduledTaskBoundary.RegisterTask(ScheduledTaskName, taskXml);
-        rollback.ScheduledTaskRegistered = true;
-        return true;
+        string runCommand = BuildAutoStartRunCommand(rollback.InstalledExePath);
+        _userRunRegistryBoundary.RegisterRunCommand(AutoStartRunValueName, runCommand);
+        rollback.AutoStartRunRegistered = true;
+
+        bool scheduledTaskRegistered = TryRegisterBestEffortScheduledTask(rollback);
+        string mode = scheduledTaskRegistered
+            ? AutoTrackingModes.HkcuRunAndScheduledTask
+            : AutoTrackingModes.HkcuRun;
+
+        return new AutoTrackingOutcome(true, scheduledTaskRegistered, mode);
+    }
+
+    private bool TryRegisterBestEffortScheduledTask(InstallRollbackState rollback)
+    {
+        try
+        {
+            string taskXml = BuildScheduledTaskXml(rollback.InstalledExePath);
+            _scheduledTaskBoundary.RegisterTask(ScheduledTaskName, taskXml);
+            rollback.ScheduledTaskRegistered = true;
+            return true;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or UnauthorizedAccessException or Win32Exception or IOException)
+        {
+            // Standard user accounts may lack Task Scheduler write access; HKCU\Run already provides zero-Admin logon checks.
+            Trace.TraceWarning($"Optional periodic scheduled task registration skipped: {ex.Message}");
+            return false;
+        }
     }
 
     private void RollbackInstall(InstallerOptions options, InstallRollbackState rollback)
     {
+        if (rollback.RegistryRegistered)
+        {
+            TryRollbackStep(() => _registryBoundary.RemovePerUserUninstall(UninstallRegistryKeyName));
+        }
+
         if (rollback.ScheduledTaskRegistered)
         {
             TryRollbackStep(() => _scheduledTaskBoundary.UnregisterTask(ScheduledTaskName));
         }
 
-        if (rollback.RegistryRegistered)
+        if (rollback.AutoStartRunRegistered)
         {
-            TryRollbackStep(() => _registryBoundary.RemovePerUserUninstall(UninstallRegistryKeyName));
+            TryRollbackStep(() => _userRunRegistryBoundary.RemoveRunCommand(AutoStartRunValueName));
         }
 
         if (rollback.DesktopShortcutCreated)
@@ -909,7 +1040,7 @@ public sealed class InstallerEngine
         {
             rollbackAction();
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or COMException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or COMException or Win32Exception)
         {
             Trace.TraceWarning($"Installer rollback cleanup step failed: {ex.Message}");
         }
@@ -926,10 +1057,6 @@ public sealed class InstallerEngine
     private static XElement BuildTriggersElement(XNamespace taskNs) =>
         new(
             taskNs + "Triggers",
-            new XElement(
-                taskNs + "LogonTrigger",
-                new XElement(taskNs + "Enabled", "true"),
-                new XElement(taskNs + "Delay", "PT2M")),
             new XElement(
                 taskNs + "TimeTrigger",
                 new XElement(
@@ -972,7 +1099,12 @@ public sealed class InstallerEngine
             new XElement(
                 taskNs + "Exec",
                 new XElement(taskNs + "Command", installedExePath),
-                new XElement(taskNs + "Arguments", "--background-check")));
+                new XElement(taskNs + "Arguments", AutoStartRunArgument)));
+
+    private readonly record struct AutoTrackingOutcome(
+        bool AutoStartRunRegistered,
+        bool ScheduledTaskRegistered,
+        string Mode);
 
     private sealed class InstallRollbackState(
         string installDirectory,
@@ -990,6 +1122,7 @@ public sealed class InstallerEngine
         public bool UninstallerCopied { get; set; }
         public bool StartMenuShortcutCreated { get; set; }
         public bool DesktopShortcutCreated { get; set; }
+        public bool AutoStartRunRegistered { get; set; }
         public bool RegistryRegistered { get; set; }
         public bool ScheduledTaskRegistered { get; set; }
     }

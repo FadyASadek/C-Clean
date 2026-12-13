@@ -7,10 +7,10 @@
     <AssemblyName>C-Clean-Setup</AssemblyName>
     <RootNamespace>Cclean.Installer</RootNamespace>
     <ApplicationIcon>..\Cclean.Portable\Assets\cclean.ico</ApplicationIcon>
-    <Version>4.1.0</Version>
-    <AssemblyVersion>4.1.0.0</AssemblyVersion>
-    <FileVersion>4.1.0.0</FileVersion>
-    <InformationalVersion>4.1.0</InformationalVersion>
+    <Version>4.1.1</Version>
+    <AssemblyVersion>4.1.1.0</AssemblyVersion>
+    <FileVersion>4.1.1.0</FileVersion>
+    <InformationalVersion>4.1.1</InformationalVersion>
     <Product>C-Clean Setup</Product>
     <Company>Fady Ashraf</Company>
     <Authors>Fady Ashraf</Authors>

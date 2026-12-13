@@ -6,10 +6,10 @@
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <AssemblyName>C-Clean-Portable</AssemblyName>
     <RootNamespace>Cclean.Portable</RootNamespace>
-    <Version>4.1.0</Version>
-    <AssemblyVersion>4.1.0.0</AssemblyVersion>
-    <FileVersion>4.1.0.0</FileVersion>
-    <InformationalVersion>4.1.0</InformationalVersion>
+    <Version>4.1.1</Version>
+    <AssemblyVersion>4.1.1.0</AssemblyVersion>
+    <FileVersion>4.1.1.0</FileVersion>
+    <InformationalVersion>4.1.1</InformationalVersion>
     <Product>C-Clean Portable</Product>
     <Company>Fady Ashraf</Company>
     <Authors>Fady Ashraf</Authors>

@@ -150,6 +150,7 @@ public sealed class FieldHardeningAndInstallerTests
         PortableStartupOptions smokeTest = PortableStartupOptions.Parse(["--smoke-test"]);
         Assert.True(smokeTest.IsSmokeTest);
         Assert.False(smokeTest.IsBackgroundCheck);
+        Assert.False(smokeTest.ForceBackgroundCheck);
         Assert.Null(smokeTest.ExplicitDataDirectory);
         Assert.Null(smokeTest.RawTargetProfilePath);
         Assert.Null(smokeTest.RawTargetUserSid);
@@ -158,20 +159,30 @@ public sealed class FieldHardeningAndInstallerTests
             ["--background-check", "--data-dir", @"E:\sandbox\data"]);
         Assert.False(backgroundCheck.IsSmokeTest);
         Assert.True(backgroundCheck.IsBackgroundCheck);
+        Assert.False(backgroundCheck.ForceBackgroundCheck);
         Assert.Equal(@"E:\sandbox\data", backgroundCheck.ExplicitDataDirectory);
         Assert.Null(backgroundCheck.RawTargetProfilePath);
         Assert.Null(backgroundCheck.RawTargetUserSid);
+
+        PortableStartupOptions forcedBackgroundCheck = PortableStartupOptions.Parse(
+            ["--BACKGROUND-CHECK", "--FORCE", "--data-dir", @"E:\sandbox\data"]);
+        Assert.False(forcedBackgroundCheck.IsSmokeTest);
+        Assert.True(forcedBackgroundCheck.IsBackgroundCheck);
+        Assert.True(forcedBackgroundCheck.ForceBackgroundCheck);
+        Assert.Equal(@"E:\sandbox\data", forcedBackgroundCheck.ExplicitDataDirectory);
 
         PortableStartupOptions inlineDataDir = PortableStartupOptions.Parse(
             [@"--data-dir=E:\sandbox\data"]);
         Assert.False(inlineDataDir.IsSmokeTest);
         Assert.False(inlineDataDir.IsBackgroundCheck);
+        Assert.False(inlineDataDir.ForceBackgroundCheck);
         Assert.Equal(@"E:\sandbox\data", inlineDataDir.ExplicitDataDirectory);
 
         PortableStartupOptions targetProfile = PortableStartupOptions.Parse(
             ["--target-profile", @"C:\Users\Ahmed", "--target-sid", "S-1-5-21-1-2-3-1001"]);
         Assert.False(targetProfile.IsSmokeTest);
         Assert.False(targetProfile.IsBackgroundCheck);
+        Assert.False(targetProfile.ForceBackgroundCheck);
         Assert.Null(targetProfile.ExplicitDataDirectory);
         Assert.Equal(@"C:\Users\Ahmed", targetProfile.RawTargetProfilePath);
         Assert.Equal("S-1-5-21-1-2-3-1001", targetProfile.RawTargetUserSid);
@@ -179,7 +190,14 @@ public sealed class FieldHardeningAndInstallerTests
         PortableStartupOptions missingDataDirValue = PortableStartupOptions.Parse(
             ["--data-dir", "--background-check"]);
         Assert.True(missingDataDirValue.IsBackgroundCheck);
+        Assert.False(missingDataDirValue.ForceBackgroundCheck);
         Assert.Null(missingDataDirValue.ExplicitDataDirectory);
+
+        PortableStartupOptions forceNotConsumedAsDataDir = PortableStartupOptions.Parse(
+            ["--data-dir", "--force"]);
+        Assert.False(forceNotConsumedAsDataDir.IsBackgroundCheck);
+        Assert.True(forceNotConsumedAsDataDir.ForceBackgroundCheck);
+        Assert.Null(forceNotConsumedAsDataDir.ExplicitDataDirectory);
     }
 
     [Fact]
@@ -328,7 +346,7 @@ public sealed class FieldHardeningAndInstallerTests
         XElement? projectRoot = projectDocument.Root;
         Assert.NotNull(projectRoot);
 
-        Assert.Equal("4.1.0", ReadRequiredXmlElementValue(projectRoot, "Version"));
+        Assert.Equal("4.1.1", ReadRequiredXmlElementValue(projectRoot, "Version"));
         Assert.Equal("C-Clean Portable", ReadRequiredXmlElementValue(projectRoot, "Product"));
         Assert.Equal("Fady Ashraf", ReadRequiredXmlElementValue(projectRoot, "Company"));
         Assert.False(string.IsNullOrWhiteSpace(ReadRequiredXmlElementValue(projectRoot, "Description")));
@@ -445,8 +463,33 @@ public sealed class FieldHardeningAndInstallerTests
         Assert.False(autoDetectedUninstall.PurgeData);
     }
 
+    [Theory]
+    [InlineData(@"E:\Apps\CClean\CClean.exe", "\"E:\\Apps\\CClean\\CClean.exe\" --background-check")]
+    [InlineData(@"E:\Users\Fady Ashraf\AppData\Local\Programs\CClean\CClean.exe", "\"E:\\Users\\Fady Ashraf\\AppData\\Local\\Programs\\CClean\\CClean.exe\" --background-check")]
+    public void InstallerEngine_BuildAutoStartRunCommand_QuotesExecutablePathWithBackgroundCheckArgument(
+        string installedExePath,
+        string expectedCommandLine)
+    {
+        string commandLine = CcleanInstaller.InstallerEngine.BuildAutoStartRunCommand(installedExePath);
+        Assert.Equal(expectedCommandLine, commandLine);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("E:\\Apps\\A\"\\CClean.exe")]
+    [InlineData("E:\\Apps\\CClean.exe\r--evil")]
+    [InlineData("E:\\Apps\\CClean.exe\n--evil")]
+    [InlineData("E:\\Apps\\CClean.exe\0evil")]
+    public void InstallerEngine_BuildAutoStartRunCommand_RejectsEmptyQuotesAndControlCharacters(
+        string? invalidExePath)
+    {
+        Assert.Throws<ArgumentException>(() => CcleanInstaller.InstallerEngine.BuildAutoStartRunCommand(invalidExePath!));
+    }
+
     [Fact]
-    public async Task InstallerEngine_InstallAsync_ExtractsPayloadRemovesStaleMarkerCreatesShortcutsRegistersHkcuAndTask()
+    public async Task InstallerEngine_InstallAsync_ExtractsPayloadRemovesStaleMarkerCreatesShortcutsRegistersHkcuRunAndTimeOnlyTask()
     {
         using FieldHardeningSandbox sandbox = new();
         string installDir = sandbox.CreateSubPath(@"Programs\CClean");
@@ -462,9 +505,15 @@ public sealed class FieldHardeningAndInstallerTests
         FakePayloadProvider payloadProvider = new("stub-cclean-payload-executable"u8.ToArray());
         SpyUninstallRegistryBoundary registry = new();
         SpyShortcutBoundary shortcuts = new();
+        SpyUserRunRegistryBoundary userRunRegistry = new();
         SpyScheduledTaskBoundary scheduledTasks = new();
 
-        CcleanInstaller.InstallerEngine engine = new(payloadProvider, registry, shortcuts, scheduledTasks);
+        CcleanInstaller.InstallerEngine engine = CreateInstallerEngine(
+            payloadProvider,
+            registry,
+            shortcuts,
+            userRunRegistry,
+            scheduledTasks);
         CcleanInstaller.InstallerOptions options = new()
         {
             InstallDirectory = installDir,
@@ -480,12 +529,15 @@ public sealed class FieldHardeningAndInstallerTests
 
         string expectedExePath = Path.Combine(installDir, CcleanInstaller.InstallerEngine.InstalledAppExecutableName);
         string expectedUninstallerPath = Path.Combine(installDir, CcleanInstaller.InstallerEngine.UninstallerExecutableName);
+        string expectedRunCommand = $"\"{expectedExePath}\" --background-check";
 
         Assert.True(result.Succeeded);
         Assert.Equal(expectedExePath, result.InstalledExecutablePath);
         Assert.True(result.ShortcutsCreated);
         Assert.True(result.RegistryRegistered);
+        Assert.True(result.AutoStartRunRegistered);
         Assert.True(result.ScheduledTaskRegistered);
+        Assert.Equal(CcleanInstaller.AutoTrackingModes.HkcuRunAndScheduledTask, result.AutoTrackingMode);
         Assert.False(result.DataPurged);
         Assert.True(File.Exists(expectedExePath));
         Assert.True(File.Exists(expectedUninstallerPath));
@@ -507,11 +559,17 @@ public sealed class FieldHardeningAndInstallerTests
         Assert.Equal(installDir, desktopShortcut.WorkingDirectory);
         Assert.Equal($"{expectedExePath},0", desktopShortcut.IconPath);
 
+        RecordedUserRunCommand registeredRun = Assert.Single(userRunRegistry.Registered);
+        Assert.Equal("CClean-AutoHealthCheck", registeredRun.ValueName);
+        Assert.Equal(expectedRunCommand, registeredRun.CommandLine);
+        Assert.True(userRunRegistry.IsRunCommandRegistered("CClean-AutoHealthCheck"));
+
         CcleanInstaller.UninstallRegistrationInfo registration = Assert.Single(registry.Registered);
         Assert.Equal("CClean", registration.AppKeyName);
         Assert.Equal("C-Clean", registration.DisplayName);
         Assert.Equal("Fady Ashraf", registration.Publisher);
-        Assert.Equal("4.1.0", registration.DisplayVersion);
+        Assert.Equal("4.1.1", registration.DisplayVersion);
+        Assert.Equal(CcleanInstaller.AutoTrackingModes.HkcuRunAndScheduledTask, registration.AutoTrackingMode);
         Assert.Equal(installDir, registration.InstallLocation);
         Assert.Equal($"{expectedExePath},0", registration.DisplayIcon);
         Assert.Contains("--uninstall", registration.UninstallString, StringComparison.Ordinal);
@@ -524,14 +582,139 @@ public sealed class FieldHardeningAndInstallerTests
         XNamespace taskNs = CcleanInstaller.InstallerEngine.ScheduledTaskNamespace;
         Assert.Equal(expectedExePath, Assert.Single(taskDocument.Descendants(taskNs + "Command")).Value);
         Assert.Equal("--background-check", Assert.Single(taskDocument.Descendants(taskNs + "Arguments")).Value);
-        Assert.Single(taskDocument.Descendants(taskNs + "LogonTrigger"));
-        Assert.Equal("P3D", Assert.Single(taskDocument.Descendants(taskNs + "Interval")).Value);
+        Assert.Empty(taskDocument.Descendants(taskNs + "LogonTrigger"));
+        XElement timeTrigger = Assert.Single(taskDocument.Descendants(taskNs + "TimeTrigger"));
+        Assert.Equal("P3D", Assert.Single(timeTrigger.Descendants(taskNs + "Interval")).Value);
+        Assert.Equal("false", Assert.Single(timeTrigger.Descendants(taskNs + "StopAtDurationEnd")).Value);
+        Assert.Equal("2026-01-01T00:00:00", Assert.Single(timeTrigger.Descendants(taskNs + "StartBoundary")).Value);
+        Assert.Equal("true", Assert.Single(timeTrigger.Descendants(taskNs + "Enabled")).Value);
         Assert.Equal("true", Assert.Single(taskDocument.Descendants(taskNs + "Hidden")).Value);
         Assert.Equal("LeastPrivilege", Assert.Single(taskDocument.Descendants(taskNs + "RunLevel")).Value);
     }
 
     [Fact]
-    public async Task InstallerEngine_InstallAsync_WhenScheduledTaskFails_RollsBackFilesShortcutsAndRegistryCleanly()
+    public async Task InstallerEngine_InstallAsync_WhenSchtasksAccessDenied_SucceedsWithoutRollbackAndFallsBackToHkcuRun()
+    {
+        // Regression test for unelevated standard-user installs where schtasks.exe fails with "ERROR: Access is denied."
+        using FieldHardeningSandbox sandbox = new();
+        string installDir = sandbox.CreateSubPath(@"standard-user\Programs\CClean");
+        string dataDir = sandbox.CreateSubPath(@"standard-user\CCleanData");
+        string startMenuShortcutPath = sandbox.CreateSubPath(@"standard-user\StartMenu\C-Clean.lnk");
+        string desktopShortcutPath = sandbox.CreateSubPath(@"standard-user\Desktop\C-Clean.lnk");
+        string installerSourceExePath = sandbox.CreateStubFile(@"standard-user\source\C-Clean-Setup.exe", "stub-installer-binary");
+
+        FakePayloadProvider payloadProvider = new("stub-cclean-payload-executable"u8.ToArray());
+        SpyUninstallRegistryBoundary registry = new();
+        SpyShortcutBoundary shortcuts = new();
+        SpyUserRunRegistryBoundary userRunRegistry = new();
+        SpyScheduledTaskBoundary deniedTasks = new()
+        {
+            RegisterException = new InvalidOperationException(
+                "Failed to register scheduled task 'CClean-AutoHealthCheck' (exit code 1): ERROR: Access is denied."),
+            UnregisterException = new InvalidOperationException(
+                "Failed to remove scheduled task 'CClean-AutoHealthCheck' (exit code 1): ERROR: Access is denied.")
+        };
+
+        CcleanInstaller.InstallerEngine engine = CreateInstallerEngine(
+            payloadProvider,
+            registry,
+            shortcuts,
+            userRunRegistry,
+            deniedTasks);
+        CcleanInstaller.InstallerOptions options = new()
+        {
+            InstallDirectory = installDir,
+            DataDirectory = dataDir,
+            StartMenuShortcutPath = startMenuShortcutPath,
+            DesktopShortcutPath = desktopShortcutPath,
+            CreateDesktopShortcut = true,
+            RegisterScheduledTask = true,
+            CurrentInstallerExecutablePath = installerSourceExePath
+        };
+
+        CcleanInstaller.InstallOperationResult installResult = await engine.InstallAsync(options);
+
+        string expectedExePath = Path.Combine(installDir, CcleanInstaller.InstallerEngine.InstalledAppExecutableName);
+        string expectedUninstallerPath = Path.Combine(installDir, CcleanInstaller.InstallerEngine.UninstallerExecutableName);
+        string expectedRunCommand = $"\"{expectedExePath}\" --background-check";
+
+        Assert.True(installResult.Succeeded);
+        Assert.Null(installResult.ErrorMessage);
+        Assert.True(installResult.AutoStartRunRegistered);
+        Assert.False(installResult.ScheduledTaskRegistered);
+        Assert.Equal(CcleanInstaller.AutoTrackingModes.HkcuRun, installResult.AutoTrackingMode);
+        Assert.True(File.Exists(expectedExePath));
+        Assert.True(File.Exists(expectedUninstallerPath));
+        Assert.Equal(2, shortcuts.Created.Count);
+        Assert.Empty(shortcuts.Deleted);
+        Assert.Empty(registry.RemovedKeys);
+        Assert.Empty(userRunRegistry.RemovedValues);
+        Assert.Empty(deniedTasks.Registered);
+
+        CcleanInstaller.UninstallRegistrationInfo registration = Assert.Single(registry.Registered);
+        Assert.Equal(CcleanInstaller.AutoTrackingModes.HkcuRun, registration.AutoTrackingMode);
+
+        RecordedUserRunCommand registeredRun = Assert.Single(userRunRegistry.Registered);
+        Assert.Equal("CClean-AutoHealthCheck", registeredRun.ValueName);
+        Assert.Equal(expectedRunCommand, registeredRun.CommandLine);
+        Assert.True(userRunRegistry.IsRunCommandRegistered("CClean-AutoHealthCheck"));
+
+        CcleanInstaller.InstallOperationResult uninstallResult = await engine.UninstallAsync(
+            options with { CurrentInstallerExecutablePath = null });
+
+        Assert.True(uninstallResult.Succeeded);
+        Assert.Null(uninstallResult.ErrorMessage);
+        Assert.Equal("CClean-AutoHealthCheck", Assert.Single(userRunRegistry.RemovedValues));
+        Assert.False(userRunRegistry.IsRunCommandRegistered("CClean-AutoHealthCheck"));
+        Assert.Equal("CClean", Assert.Single(registry.RemovedKeys));
+        Assert.Equal(2, shortcuts.Deleted.Count);
+        Assert.False(File.Exists(expectedExePath));
+        Assert.False(File.Exists(expectedUninstallerPath));
+    }
+
+    [Fact]
+    public async Task InstallerEngine_InstallAsync_WhenAutoTrackingDisabled_SkipsUserRunAndScheduledTaskWithModeNone()
+    {
+        using FieldHardeningSandbox sandbox = new();
+        string installDir = sandbox.CreateSubPath(@"no-autotracking\Programs\CClean");
+        string dataDir = sandbox.CreateSubPath(@"no-autotracking\CCleanData");
+        string startMenuShortcutPath = sandbox.CreateSubPath(@"no-autotracking\StartMenu\C-Clean.lnk");
+        string desktopShortcutPath = sandbox.CreateSubPath(@"no-autotracking\Desktop\C-Clean.lnk");
+
+        FakePayloadProvider payloadProvider = new("stub-cclean-payload-executable"u8.ToArray());
+        SpyUninstallRegistryBoundary registry = new();
+        SpyShortcutBoundary shortcuts = new();
+        SpyUserRunRegistryBoundary userRunRegistry = new();
+        SpyScheduledTaskBoundary scheduledTasks = new();
+
+        CcleanInstaller.InstallerEngine engine = CreateInstallerEngine(
+            payloadProvider,
+            registry,
+            shortcuts,
+            userRunRegistry,
+            scheduledTasks);
+        CcleanInstaller.InstallerOptions options = new()
+        {
+            InstallDirectory = installDir,
+            DataDirectory = dataDir,
+            StartMenuShortcutPath = startMenuShortcutPath,
+            DesktopShortcutPath = desktopShortcutPath,
+            RegisterScheduledTask = false
+        };
+
+        CcleanInstaller.InstallOperationResult result = await engine.InstallAsync(options);
+
+        Assert.True(result.Succeeded);
+        Assert.False(result.AutoStartRunRegistered);
+        Assert.False(result.ScheduledTaskRegistered);
+        Assert.Equal(CcleanInstaller.AutoTrackingModes.None, result.AutoTrackingMode);
+        Assert.Empty(userRunRegistry.Registered);
+        Assert.Empty(scheduledTasks.Registered);
+        Assert.Equal(CcleanInstaller.AutoTrackingModes.None, Assert.Single(registry.Registered).AutoTrackingMode);
+    }
+
+    [Fact]
+    public async Task InstallerEngine_InstallAsync_WhenUninstallRegistryFails_RollsBackFilesShortcutsUserRunAndScheduledTaskCleanly()
     {
         using FieldHardeningSandbox sandbox = new();
         string installDir = sandbox.CreateSubPath(@"rollback\Programs\CClean");
@@ -541,14 +724,20 @@ public sealed class FieldHardeningAndInstallerTests
         string installerSourceExePath = sandbox.CreateStubFile(@"rollback\source\C-Clean-Setup.exe", "stub-installer-binary");
 
         FakePayloadProvider payloadProvider = new("stub-cclean-payload-executable"u8.ToArray());
-        SpyUninstallRegistryBoundary registry = new();
-        SpyShortcutBoundary shortcuts = new();
-        SpyScheduledTaskBoundary failingTasks = new()
+        SpyUninstallRegistryBoundary failingRegistry = new()
         {
-            RegisterException = new InvalidOperationException("Simulated Task Scheduler registration failure.")
+            RegisterException = new InvalidOperationException("Simulated HKCU Uninstall registry failure.")
         };
+        SpyShortcutBoundary shortcuts = new();
+        SpyUserRunRegistryBoundary userRunRegistry = new();
+        SpyScheduledTaskBoundary scheduledTasks = new();
 
-        CcleanInstaller.InstallerEngine engine = new(payloadProvider, registry, shortcuts, failingTasks);
+        CcleanInstaller.InstallerEngine engine = CreateInstallerEngine(
+            payloadProvider,
+            failingRegistry,
+            shortcuts,
+            userRunRegistry,
+            scheduledTasks);
         CcleanInstaller.InstallerOptions options = new()
         {
             InstallDirectory = installDir,
@@ -563,8 +752,10 @@ public sealed class FieldHardeningAndInstallerTests
         CcleanInstaller.InstallOperationResult result = await engine.InstallAsync(options);
 
         Assert.False(result.Succeeded);
-        Assert.Contains("Simulated Task Scheduler registration failure.", result.ErrorMessage ?? string.Empty, StringComparison.Ordinal);
-        Assert.Equal("CClean", Assert.Single(registry.RemovedKeys));
+        Assert.Contains("Simulated HKCU Uninstall registry failure.", result.ErrorMessage ?? string.Empty, StringComparison.Ordinal);
+        Assert.Equal("CClean-AutoHealthCheck", Assert.Single(scheduledTasks.Unregistered));
+        Assert.Equal("CClean-AutoHealthCheck", Assert.Single(userRunRegistry.RemovedValues));
+        Assert.False(userRunRegistry.IsRunCommandRegistered("CClean-AutoHealthCheck"));
         Assert.Equal(2, shortcuts.Deleted.Count);
         Assert.Contains(startMenuShortcutPath, shortcuts.Deleted);
         Assert.Contains(desktopShortcutPath, shortcuts.Deleted);
@@ -590,12 +781,14 @@ public sealed class FieldHardeningAndInstallerTests
         FakePayloadProvider payloadProvider = new("unused"u8.ToArray());
         SpyUninstallRegistryBoundary preserveRegistry = new();
         SpyShortcutBoundary preserveShortcuts = new();
+        SpyUserRunRegistryBoundary preserveUserRun = new();
         SpyScheduledTaskBoundary preserveTasks = new();
 
-        CcleanInstaller.InstallerEngine preserveEngine = new(
+        CcleanInstaller.InstallerEngine preserveEngine = CreateInstallerEngine(
             payloadProvider,
             preserveRegistry,
             preserveShortcuts,
+            preserveUserRun,
             preserveTasks);
         CcleanInstaller.InstallerOptions preserveOptions = new()
         {
@@ -610,6 +803,7 @@ public sealed class FieldHardeningAndInstallerTests
 
         Assert.True(preserveResult.Succeeded);
         Assert.False(preserveResult.DataPurged);
+        Assert.Equal("CClean-AutoHealthCheck", Assert.Single(preserveUserRun.RemovedValues));
         Assert.Equal("CClean-AutoHealthCheck", Assert.Single(preserveTasks.Unregistered));
         Assert.Equal(2, preserveShortcuts.Deleted.Count);
         Assert.Contains(startMenuShortcutPath, preserveShortcuts.Deleted);
@@ -625,11 +819,13 @@ public sealed class FieldHardeningAndInstallerTests
 
         SpyUninstallRegistryBoundary purgeRegistry = new();
         SpyShortcutBoundary purgeShortcuts = new();
+        SpyUserRunRegistryBoundary purgeUserRun = new();
         SpyScheduledTaskBoundary purgeTasks = new();
-        CcleanInstaller.InstallerEngine purgeEngine = new(
+        CcleanInstaller.InstallerEngine purgeEngine = CreateInstallerEngine(
             payloadProvider,
             purgeRegistry,
             purgeShortcuts,
+            purgeUserRun,
             purgeTasks);
 
         CcleanInstaller.InstallOperationResult purgeResult = await purgeEngine.UninstallAsync(
@@ -637,6 +833,7 @@ public sealed class FieldHardeningAndInstallerTests
 
         Assert.True(purgeResult.Succeeded);
         Assert.True(purgeResult.DataPurged);
+        Assert.Equal("CClean-AutoHealthCheck", Assert.Single(purgeUserRun.RemovedValues));
         Assert.False(File.Exists(installedExePath));
         Assert.False(File.Exists(uninstallerExePath));
         Assert.False(Directory.Exists(dataDir));
@@ -644,11 +841,13 @@ public sealed class FieldHardeningAndInstallerTests
 
         SpyUninstallRegistryBoundary driveRootRegistry = new();
         SpyShortcutBoundary driveRootShortcuts = new();
+        SpyUserRunRegistryBoundary driveRootUserRun = new();
         SpyScheduledTaskBoundary driveRootTasks = new();
-        CcleanInstaller.InstallerEngine driveRootEngine = new(
+        CcleanInstaller.InstallerEngine driveRootEngine = CreateInstallerEngine(
             payloadProvider,
             driveRootRegistry,
             driveRootShortcuts,
+            driveRootUserRun,
             driveRootTasks);
 
         CcleanInstaller.InstallOperationResult driveRootResult = await driveRootEngine.UninstallAsync(
@@ -664,10 +863,24 @@ public sealed class FieldHardeningAndInstallerTests
         Assert.False(driveRootResult.Succeeded);
         Assert.False(driveRootResult.DataPurged);
         Assert.Contains("drive root", driveRootResult.ErrorMessage ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(driveRootUserRun.RemovedValues);
         Assert.Empty(driveRootTasks.Unregistered);
         Assert.Empty(driveRootShortcuts.Deleted);
         Assert.Empty(driveRootRegistry.RemovedKeys);
     }
+
+    private static CcleanInstaller.InstallerEngine CreateInstallerEngine(
+        CcleanInstaller.IPayloadProvider payloadProvider,
+        CcleanInstaller.IUninstallRegistryBoundary registryBoundary,
+        CcleanInstaller.IShortcutBoundary shortcutBoundary,
+        CcleanInstaller.IUserRunRegistryBoundary userRunRegistryBoundary,
+        CcleanInstaller.IScheduledTaskBoundary scheduledTaskBoundary) =>
+        new(new CcleanInstaller.InstallerBoundaries(
+            payloadProvider,
+            registryBoundary,
+            shortcutBoundary,
+            userRunRegistryBoundary,
+            scheduledTaskBoundary));
 
     private static T RunOnDedicatedThread<T>(Func<T> action) =>
         Task.Factory.StartNew(
@@ -981,15 +1194,51 @@ public sealed class FieldHardeningAndInstallerTests
 
     private sealed class SpyUninstallRegistryBoundary : CcleanInstaller.IUninstallRegistryBoundary
     {
+        public Exception? RegisterException { get; init; }
+
         public List<CcleanInstaller.UninstallRegistrationInfo> Registered { get; } = [];
 
         public List<string> RemovedKeys { get; } = [];
 
-        public void RegisterPerUserUninstall(CcleanInstaller.UninstallRegistrationInfo registration) =>
+        public void RegisterPerUserUninstall(CcleanInstaller.UninstallRegistrationInfo registration)
+        {
+            if (RegisterException is not null)
+            {
+                throw RegisterException;
+            }
+
             Registered.Add(registration);
+        }
 
         public void RemovePerUserUninstall(string appKeyName) =>
             RemovedKeys.Add(appKeyName);
+    }
+
+    private sealed record RecordedUserRunCommand(string ValueName, string CommandLine);
+
+    private sealed class SpyUserRunRegistryBoundary : CcleanInstaller.IUserRunRegistryBoundary
+    {
+        private readonly Dictionary<string, string> _activeValues = new(StringComparer.OrdinalIgnoreCase);
+
+        public List<RecordedUserRunCommand> Registered { get; } = [];
+
+        public List<string> RemovedValues { get; } = [];
+
+        public void RegisterRunCommand(string valueName, string commandLine)
+        {
+            _activeValues[valueName] = commandLine;
+            Registered.Add(new RecordedUserRunCommand(valueName, commandLine));
+        }
+
+        public void RemoveRunCommand(string valueName)
+        {
+            _activeValues.Remove(valueName);
+            RemovedValues.Add(valueName);
+        }
+
+        public bool IsRunCommandRegistered(string valueName) =>
+            _activeValues.TryGetValue(valueName, out string? commandLine)
+            && !string.IsNullOrWhiteSpace(commandLine);
     }
 
     private sealed record RecordedScheduledTask(string TaskName, string TaskXmlContent);
@@ -997,6 +1246,8 @@ public sealed class FieldHardeningAndInstallerTests
     private sealed class SpyScheduledTaskBoundary : CcleanInstaller.IScheduledTaskBoundary
     {
         public Exception? RegisterException { get; init; }
+
+        public Exception? UnregisterException { get; init; }
 
         public List<RecordedScheduledTask> Registered { get; } = [];
 
@@ -1012,8 +1263,15 @@ public sealed class FieldHardeningAndInstallerTests
             Registered.Add(new RecordedScheduledTask(taskName, taskXmlContent));
         }
 
-        public void UnregisterTask(string taskName) =>
+        public void UnregisterTask(string taskName)
+        {
+            if (UnregisterException is not null)
+            {
+                throw UnregisterException;
+            }
+
             Unregistered.Add(taskName);
+        }
 
         public bool IsTaskRegistered(string taskName) =>
             Registered.Any(task => string.Equals(task.TaskName, taskName, StringComparison.OrdinalIgnoreCase))
