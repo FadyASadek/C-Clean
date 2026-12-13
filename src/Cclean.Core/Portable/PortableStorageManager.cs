@@ -5,9 +5,19 @@ using Cclean.Serialization;
 
 namespace Cclean.Portable;
 
+public enum PortableRuntimeMode
+{
+    PortableUsb,
+    InstalledDesktop
+}
+
 public sealed class PortableStorageManager
 {
-    private const string DataFolderName = "C-Clean-Data";
+    public const string PortableDataFolderName = "C-Clean-Data";
+    public const string InstalledDataFolderName = "CClean";
+    public const string PortableMarkerFileName = "portable.marker";
+    public const string SnapshotDatabaseFileName = "cclean.db";
+
     private const string SettingsFileName = "settings.json";
     private const string LogsFolderName = "logs";
     private const int CurrentSettingsSchemaVersion = 1;
@@ -21,9 +31,22 @@ public sealed class PortableStorageManager
     public PortableStorageManager(string? portableRootDirectory = null)
     {
         PortableRootDirectory = ResolvePortableRootDirectory(portableRootDirectory);
-        DataDirectory = Path.Combine(PortableRootDirectory, DataFolderName);
+        DataDirectory = Path.Combine(PortableRootDirectory, PortableDataFolderName);
         SettingsFilePath = Path.Combine(DataDirectory, SettingsFileName);
         LogsDirectory = Path.Combine(DataDirectory, LogsFolderName);
+        RuntimeMode = PortableRuntimeMode.PortableUsb;
+    }
+
+    private PortableStorageManager(
+        string portableRootDirectory,
+        string dataDirectory,
+        PortableRuntimeMode runtimeMode)
+    {
+        PortableRootDirectory = portableRootDirectory;
+        DataDirectory = dataDirectory;
+        SettingsFilePath = Path.Combine(dataDirectory, SettingsFileName);
+        LogsDirectory = Path.Combine(dataDirectory, LogsFolderName);
+        RuntimeMode = runtimeMode;
     }
 
     public string PortableRootDirectory { get; }
@@ -34,7 +57,54 @@ public sealed class PortableStorageManager
 
     public string LogsDirectory { get; }
 
+    public string SnapshotDatabasePath => Path.Combine(DataDirectory, SnapshotDatabaseFileName);
+
+    public PortableRuntimeMode RuntimeMode { get; }
+
+    public bool IsInstalledDesktopMode => RuntimeMode == PortableRuntimeMode.InstalledDesktop;
+
     public bool IsReadOnlyFallback => _settingsReadOnlyFallback || _auditReadOnlyFallback;
+
+    public static PortableRuntimeMode DetectRuntimeMode(string? baseDirectoryOverride = null)
+    {
+        string baseDirectory = ResolvePortableRootDirectory(baseDirectoryOverride);
+        string markerPath = Path.Combine(baseDirectory, PortableMarkerFileName);
+        string portableDataPath = Path.Combine(baseDirectory, PortableDataFolderName);
+
+        return File.Exists(markerPath)
+            || Directory.Exists(portableDataPath)
+            || File.Exists(portableDataPath)
+            ? PortableRuntimeMode.PortableUsb
+            : PortableRuntimeMode.InstalledDesktop;
+    }
+
+    public static PortableStorageManager CreateAutoDetected(
+        string? baseDirectoryOverride = null,
+        string? explicitDataDirectory = null,
+        string? localAppDataOverride = null)
+    {
+        string baseDirectory = ResolvePortableRootDirectory(baseDirectoryOverride);
+        if (!string.IsNullOrWhiteSpace(explicitDataDirectory))
+        {
+            string normalizedExplicitDir = Path.TrimEndingDirectorySeparator(
+                Path.GetFullPath(explicitDataDirectory.Trim()));
+            return new PortableStorageManager(
+                baseDirectory,
+                normalizedExplicitDir,
+                PortableRuntimeMode.InstalledDesktop);
+        }
+
+        if (DetectRuntimeMode(baseDirectory) == PortableRuntimeMode.PortableUsb)
+        {
+            return new PortableStorageManager(baseDirectory);
+        }
+
+        string installedDataDirectory = ResolveInstalledDataDirectory(baseDirectory, localAppDataOverride);
+        return new PortableStorageManager(
+            baseDirectory,
+            installedDataDirectory,
+            PortableRuntimeMode.InstalledDesktop);
+    }
 
     public PortableSettings LoadSettings(string systemUiLanguageCode)
     {
@@ -117,6 +187,21 @@ public sealed class PortableStorageManager
             : processDirectory;
 
         return Path.TrimEndingDirectorySeparator(Path.GetFullPath(resolvedDirectory));
+    }
+
+    private static string ResolveInstalledDataDirectory(string baseDirectory, string? localAppDataOverride)
+    {
+        string localAppData = !string.IsNullOrWhiteSpace(localAppDataOverride)
+            ? Path.GetFullPath(localAppDataOverride.Trim())
+            : Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+
+        if (string.IsNullOrWhiteSpace(localAppData))
+        {
+            return Path.Combine(baseDirectory, PortableDataFolderName);
+        }
+
+        return Path.TrimEndingDirectorySeparator(
+            Path.GetFullPath(Path.Combine(localAppData, InstalledDataFolderName)));
     }
 
     private PortableSettings? ReadSettingsFromDiskOrNull(string systemUiLanguageCode)
