@@ -17,7 +17,8 @@ public enum PortableCategoryKind
     HeuristicAppCaches,
     WindowsOldCleanup,
     DismComponentCleanup,
-    EmptyRootOrphans
+    EmptyRootOrphans,
+    RecycleBinAged
 }
 
 public enum HeuristicConfidence
@@ -108,6 +109,7 @@ public sealed class PortableCategoryScanItem
     public IReadOnlyList<PortableDiscoveredSubItem> SubItems { get; init; } = [];
     public IReadOnlyList<string> TargetPaths { get; init; } = [];
     public string? WarningNoteKey { get; init; }
+    public bool IsSmartCleanSafe { get; init; }
 }
 
 public sealed class PortableDiscoveredSubItem
@@ -188,6 +190,15 @@ public sealed class HibernationDisableResult
     public required string Details { get; init; }
 }
 
+public sealed class RecycleBinDetailsSnapshot
+{
+    public required long TotalSizeBytes { get; init; }
+    public required long TotalItemCount { get; init; }
+    public required long AgedSizeBytes { get; init; }
+    public required long AgedItemCount { get; init; }
+    public IReadOnlyList<string> RecentOriginalFileNames { get; init; } = [];
+}
+
 public sealed record PortableScanProgress(
     int CompletedCategories,
     int TotalCategories,
@@ -208,6 +219,9 @@ public sealed class PortableScanResult
     public IReadOnlyList<SpaceInsightItem> SpaceInsights { get; init; } = [];
     public IReadOnlyList<HealthDiagnosticItem> HealthDiagnostics { get; init; } = [];
     public DevRelocationOpportunity? DevRelocation { get; init; }
+    public RecycleBinDetailsSnapshot? RecycleBinDetails { get; init; }
+    public bool IsHibernationEnabled { get; init; }
+    public long HibernationFileBytes { get; init; }
 }
 
 public sealed record PortableCleanProgress(

@@ -15,7 +15,8 @@ public sealed record PortableEngineV3Boundaries(
     IStorageDriveInspector StorageDriveInspector,
     IUserEnvironmentBoundary UserEnvironment,
     IPortableActionRunner ActionRunner,
-    IFileVersionInspector FileVersionInspector)
+    IFileVersionInspector FileVersionInspector,
+    IRecycleBinAgedInspector? RecycleBinAgedInspector = null)
 {
     public static PortableEngineV3Boundaries CreateWindowsDefaults(IFileSystemBoundary fileSystem)
     {
@@ -27,7 +28,8 @@ public sealed record PortableEngineV3Boundaries(
             new WindowsStorageDriveInspector(),
             new WindowsUserEnvironmentBoundary(),
             new WindowsPortableActionRunner(),
-            new WindowsFileVersionInspector(fileSystem));
+            new WindowsFileVersionInspector(fileSystem),
+            new RecycleBinAgedService(fileSystem));
     }
 
     public static PortableEngineV3Boundaries CreatePassiveNoOp() =>
@@ -37,7 +39,11 @@ public sealed record PortableEngineV3Boundaries(
             new PassiveStorageDriveInspector(),
             new PassiveUserEnvironmentBoundary(),
             new PassivePortableActionRunner(),
-            new PassiveFileVersionInspector());
+            new PassiveFileVersionInspector(),
+            new PassiveRecycleBinAgedInspector());
+
+    internal static IRecycleBinAgedInspector CreatePassiveRecycleBinAgedInspector() =>
+        new PassiveRecycleBinAgedInspector();
 
     private sealed class PassiveFileLockInspector : IFileLockInspector
     {
@@ -82,6 +88,19 @@ public sealed record PortableEngineV3Boundaries(
     {
         public Version? TryGetFileVersion(string filePath) => null;
     }
+
+    private sealed class PassiveRecycleBinAgedInspector : IRecycleBinAgedInspector
+    {
+        private static readonly RecycleBinAgedScanSnapshot EmptySnapshot = new(0, 0, [], []);
+        private static readonly RecycleBinAgedCleanOutcome EmptyCleanOutcome = new(0, 0, 0, 0);
+
+        public RecycleBinAgedScanSnapshot InspectSystemDrive(string rootPath, TimeSpan minAge) => EmptySnapshot;
+
+        public RecycleBinAgedCleanOutcome CleanAgedSystemDrive(
+            string rootPath,
+            TimeSpan minAge,
+            CancellationToken cancellationToken = default) => EmptyCleanOutcome;
+    }
 }
 
 public interface IPortableCleanupEngine
@@ -116,6 +135,8 @@ public interface IPortableCleanupEngine
 
     bool TryOpenFolder(string folderPath) => false;
 
+    bool TryOpenRecycleBin() => false;
+
     Task<HibernationDisableResult> DisableHibernationAsync(
         CancellationToken cancellationToken = default) =>
         Task.FromResult(new HibernationDisableResult
@@ -124,6 +145,29 @@ public interface IPortableCleanupEngine
             EstimatedBytesFreed = 0,
             UpdatedDriveSpace = GetCurrentDriveSpace(),
             Details = "Hibernation disable is not supported by this engine."
+        });
+
+    Task<HibernationDisableResult> EnableHibernationAsync(
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(new HibernationDisableResult
+        {
+            Succeeded = false,
+            EstimatedBytesFreed = 0,
+            UpdatedDriveSpace = GetCurrentDriveSpace(),
+            Details = "Hibernation enable is not supported by this engine."
+        });
+
+    Task<PortableCategoryAuditEntry> EmptyRecycleBinFullAsync(
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(new PortableCategoryAuditEntry
+        {
+            CategoryId = PortableCategoryIds.RecycleBin,
+            Status = PortableCategoryCleanStatus.Failed,
+            BytesFreed = 0,
+            DeletedCount = 0,
+            LockedSkippedCount = 0,
+            GuardrailRejectedCount = 0,
+            Details = "Full Recycle Bin cleanup is not supported by this engine."
         });
 
     Task<DevRelocationResult> RelocateDevCachesAsync(

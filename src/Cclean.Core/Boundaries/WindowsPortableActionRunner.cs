@@ -7,10 +7,21 @@ namespace Cclean.Boundaries;
 public sealed class WindowsPortableActionRunner : IPortableActionRunner
 {
     private const int MinimumTimeoutMilliseconds = 100;
+    private const int PostTerminateWaitMilliseconds = 1000;
+    private const string RecycleBinShellTarget = "shell:RecycleBinFolder";
     private static readonly string[] WindowsExecutableExtensions = [".exe", ".cmd", ".bat"];
 
-    public ToolCommandExecutionOutcome RunCommand(string executable, string arguments, TimeSpan timeout)
+    public ToolCommandExecutionOutcome RunCommand(string executable, string arguments, TimeSpan timeout) =>
+        RunCommand(executable, arguments, timeout, CancellationToken.None);
+
+    public ToolCommandExecutionOutcome RunCommand(
+        string executable,
+        string arguments,
+        TimeSpan timeout,
+        CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         if (string.IsNullOrWhiteSpace(executable) || executable.Contains('\0'))
         {
             return new ToolCommandExecutionOutcome(-1, string.Empty, string.Empty, true, "Executable path cannot be empty.");
@@ -18,7 +29,7 @@ public sealed class WindowsPortableActionRunner : IPortableActionRunner
 
         int timeoutMilliseconds = ClampTimeoutMilliseconds(timeout);
         ProcessStartInfo startSpec = CreateCommandStartInfo(executable.Trim(), arguments);
-        return LaunchAndWaitForCommand(startSpec, timeoutMilliseconds);
+        return LaunchAndWaitForCommand(startSpec, timeoutMilliseconds, cancellationToken);
     }
 
     public bool TryOpenFolder(string directoryPath)
@@ -29,6 +40,13 @@ public sealed class WindowsPortableActionRunner : IPortableActionRunner
             return false;
         }
 
+        return TryLaunchExplorer(explorerArguments);
+    }
+
+    public bool TryOpenRecycleBin() => TryLaunchExplorer(RecycleBinShellTarget);
+
+    private static bool TryLaunchExplorer(string explorerArguments)
+    {
         ProcessStartInfo startSpec = new()
         {
             FileName = "explorer.exe",
@@ -60,7 +78,8 @@ public sealed class WindowsPortableActionRunner : IPortableActionRunner
 
     private static ToolCommandExecutionOutcome LaunchAndWaitForCommand(
         ProcessStartInfo startSpec,
-        int timeoutMilliseconds)
+        int timeoutMilliseconds,
+        CancellationToken cancellationToken)
     {
         try
         {
@@ -70,7 +89,7 @@ public sealed class WindowsPortableActionRunner : IPortableActionRunner
                 return new ToolCommandExecutionOutcome(-1, string.Empty, string.Empty, true, "Failed to launch process.");
             }
 
-            return WaitForProcessCompletion(childProcess, timeoutMilliseconds);
+            return WaitForProcessCompletion(childProcess, timeoutMilliseconds, cancellationToken);
         }
         catch (Exception exception) when (exception is Win32Exception or IOException)
         {
@@ -78,14 +97,32 @@ public sealed class WindowsPortableActionRunner : IPortableActionRunner
         }
     }
 
-    private static ToolCommandExecutionOutcome WaitForProcessCompletion(Process childProcess, int timeoutMilliseconds)
+    private static ToolCommandExecutionOutcome WaitForProcessCompletion(
+        Process childProcess,
+        int timeoutMilliseconds,
+        CancellationToken cancellationToken)
     {
         Task<string> stdoutTask = childProcess.StandardOutput.ReadToEndAsync();
         Task<string> stderrTask = childProcess.StandardError.ReadToEndAsync();
 
-        if (!childProcess.WaitForExit(timeoutMilliseconds))
+        using CancellationTokenSource linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        linkedCts.CancelAfter(timeoutMilliseconds);
+
+        try
+        {
+            childProcess.WaitForExitAsync(linkedCts.Token).GetAwaiter().GetResult();
+        }
+        catch (OperationCanceledException)
         {
             TerminateSpawnedChildTree(childProcess);
+            ObserveAbandonedStreamTask(stdoutTask);
+            ObserveAbandonedStreamTask(stderrTask);
+
+            if (cancellationToken.IsCancellationRequested)
+            {
+                throw new OperationCanceledException(cancellationToken);
+            }
+
             return new ToolCommandExecutionOutcome(
                 -1,
                 string.Empty,
@@ -99,11 +136,22 @@ public sealed class WindowsPortableActionRunner : IPortableActionRunner
         return new ToolCommandExecutionOutcome(childProcess.ExitCode, standardOutput, standardError, false, null);
     }
 
+    private static void ObserveAbandonedStreamTask(Task<string> streamTask) =>
+        _ = streamTask.ContinueWith(
+            static faultedTask => _ = faultedTask.Exception,
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+
     private static void TerminateSpawnedChildTree(Process childProcess)
     {
         try
         {
-            childProcess.Kill(entireProcessTree: true);
+            if (!childProcess.HasExited)
+            {
+                childProcess.Kill(entireProcessTree: true);
+                childProcess.WaitForExit(PostTerminateWaitMilliseconds);
+            }
         }
         catch (Exception exception) when (exception is InvalidOperationException or Win32Exception)
         {
